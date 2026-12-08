@@ -2,10 +2,12 @@ import datetime
 import inspect
 import json
 import os
+import random
 import re
 import shutil
 import time
 import uuid
+import comfy.model_management as mm
 import folder_paths
 import nodes
 import torch
@@ -20,14 +22,17 @@ _MAX_HISTORY = 12
 _RAW_VIDEO_CACHE: dict[tuple, torch.Tensor] = {}
 _LAST_RAW_FOR_NODE: dict[str, torch.Tensor] = {}
 _STUDIO_RGBA_CACHE: dict[str, torch.Tensor] = {}
+_BATCH_CACHE: dict[str, list[dict]] = {}
 
 # Persistent Model Cache
 _MODEL_CACHE: dict[str, tuple] = {}
 
 _LOOP_RULE_TEXT = (
-    "The clip forms a strict seamless cycle: <Subject 1> begins at frame 1 in a clean starting phase "
-    "and returns on the final frame to the exact same limb placement, torso angle, head orientation, "
-    "and silhouette as frame 1 so the end loops seamlessly back to the start."
+    "The clip forms a strict seamless cycle: <Subject 1> begins at frame 1 in a clean starting phase, "
+    "completes whole motion cycles within the clip, and returns on the final frame to the exact same "
+    "limb placement, torso angle, head orientation, and silhouette as frame 1, with hair and clothing "
+    "settled back to their starting positions, so the first and last frames are identical and the end "
+    "loops seamlessly back to the start."
 )
 
 
@@ -61,6 +66,78 @@ def _get_cached_bg_model(bg_removal_model: str):
     (bg_model,) = _call_core("LoadBackgroundRemovalModel", bg_removal_name=bg_removal_model)
     _MODEL_CACHE["bg"] = (bg_removal_model, bg_model)
     return bg_model
+
+
+_RMBG3_LABEL = "rmbg3 (Fibo 2.0 alpha matte)"
+_RMBG3_UNET = "rmbg3_int8_convrot.safetensors"
+_RMBG3_CLIP = "qwen3vl_4b_int8_convrot.safetensors"
+_RMBG3_VAE = "flux2-vae.safetensors"
+_RMBG3_INSTRUCTION = (
+    '{"edit_instruction": "Generate a detailed grayscale alpha matte. Map the opaque foreground to white '
+    'and the background to black. Produce soft, anti-aliased grayscale gradients at the edges of the subject '
+    'to represent fine details and transparency."}'
+)
+
+
+def _rmbg3_available() -> bool:
+    for node in ("TextEncodeFibo2", "KSampler", "VAEDecode", "ImageToMask"):
+        if node not in nodes.NODE_CLASS_MAPPINGS:
+            return False
+    try:
+        return (
+            _RMBG3_UNET in folder_paths.get_filename_list("diffusion_models")
+            and _RMBG3_CLIP in folder_paths.get_filename_list("text_encoders")
+            and _RMBG3_VAE in folder_paths.get_filename_list("vae")
+        )
+    except Exception:
+        return False
+
+
+def _get_rmbg3_parts():
+    cached = _MODEL_CACHE.get("rmbg3")
+    if cached:
+        return cached
+    (unet,) = _call_core("UNETLoader", unet_name=_RMBG3_UNET, weight_dtype="default")
+    (clip,) = _call_core("CLIPLoader", clip_name=_RMBG3_CLIP, type="fibo2", device="default")
+    (vae,) = _call_core("VAELoader", vae_name=_RMBG3_VAE)
+    parts = (unet, clip, vae)
+    _MODEL_CACHE["rmbg3"] = parts
+    return parts
+
+
+def _rmbg3_masks(images: torch.Tensor) -> torch.Tensor:
+    unet, clip, vae = _get_rmbg3_parts()
+    masks = []
+    for i in range(images.shape[0]):
+        frame = images[i : i + 1, ..., :3].cpu()
+        positive, negative, latent = _call_core(
+            "TextEncodeFibo2",
+            clip=clip,
+            prompt=_RMBG3_INSTRUCTION,
+            negative_prompt="",
+            vae=vae,
+            images={"image_1": frame},
+            width=0,
+            height=0,
+            batch_size=1,
+        )
+        (samples,) = _call_core(
+            "KSampler",
+            model=unet,
+            seed=42,
+            steps=4,
+            cfg=1.0,
+            sampler_name="euler",
+            scheduler="simple",
+            positive=positive,
+            negative=negative,
+            latent_image=latent,
+            denoise=1.0,
+        )
+        (matte,) = _call_core("VAEDecode", samples=samples, vae=vae)
+        (mask,) = _call_core("ImageToMask", image=matte, channel="red")
+        masks.append(mask)
+    return torch.cat(masks, dim=0)
 
 
 def _slugify(text: str, fallback: str = "asset") -> str:
@@ -284,28 +361,97 @@ def load_presets_bundle() -> dict:
     }
 
 
+_BUILD_MAP = {
+    "平胸": "flat-chested", "贫乳": "flat-chested", "扁平": "flat-chested",
+    "普通": "average build", "适中": "average build",
+    "纤细": "slender", "瘦": "slender", "清瘦": "slender",
+    "丰满": "full-busted", "饱满": "full-busted",
+}
+
+
+def compile_body_desc(height: str, build: str, age: str = "") -> str:
+    height = (height or "").strip()
+    build = (build or "").strip()
+    age = (age or "").strip()
+    if not build and not height and not age:
+        return ""
+    segs = []
+    am = re.search(r"\d+", age)
+    if am:
+        segs.append(f"{am.group()} years old")
+    else:
+        segs.append("an adult")
+    if build:
+        segs.append(_BUILD_MAP.get(build, build))
+    m = re.search(r"\d+", height)
+    if m:
+        segs.append(f"about {m.group()} cm tall")
+    return " <Subject 1> is " + ", ".join(segs) + "."
+
+
+def _retention_keep(body_desc: str) -> str:
+    if body_desc:
+        return ("face, hairstyle or headgear and build stay consistent; "
+                "height and age follow the stated figures")
+    return "face, hairstyle or headgear and proportions stay consistent"
+
+
+def _selections_from_cfg(bundle: dict, cfg: dict) -> dict:
+    """Map registry axes to the option names stored in ``cfg`` (one entry per axis)."""
+    return {
+        spec["key"]: cfg.get(spec.get("config_key", spec["key"] + "_preset")) or spec.get("default")
+        for spec in bundle.get("injections", [])
+    }
+
+
+def _resolve_injections(bundle: dict, selections: dict) -> dict:
+    """Resolve every registry axis to a {placeholder: text} map.
+
+    The ``injections`` list in presets.json is the single source of truth for
+    injectable axes; adding an axis is a data change only. Selection keys map to
+    ``config_key`` in the registry, so callers never name axes in code.
+    """
+    out: dict[str, str] = {}
+    for spec in bundle.get("injections", []):
+        src = bundle.get(spec.get("source", ""), {})
+        choice = selections.get(spec.get("key"))
+        if "fields" in spec:
+            obj = src.get(choice) or (next(iter(src.values()), {}) if spec.get("fallback_first") else {})
+            for f in spec["fields"]:
+                out[f["placeholder"]] = obj.get(f["field"], f.get("fallback", ""))
+        else:
+            val = src.get(choice) or (next(iter(src.values()), "") if spec.get("fallback_first") else spec.get("fallback", ""))
+            out[spec["placeholder"]] = val
+    return out
+
+
 def compile_preset_prompt(
-    bundle: dict, anim_name: str, style_name: str, backdrop_name: str, loop_lock: bool = True
+    bundle: dict, anim_name: str, selections: dict, loop_lock: bool = True, body_desc: str = ""
 ) -> str:
     anims = bundle.get("animations", {})
-    styles = bundle.get("styles", {})
-    backdrops = bundle.get("backdrops", {})
-
     anim = anims.get(anim_name) or {}
     tpl = anim.get("template", "")
     if not tpl:
         return ""
-    st = styles.get(style_name) or next(iter(styles.values()), {})
-    bd = backdrops.get(backdrop_name) or next(iter(backdrops.values()), "")
     loop_rule = _LOOP_RULE_TEXT if (loop_lock and anim.get("cyclic", False)) else ""
+    variants = (bundle.get("damage_variants") or {}).get(anim.get("state", ""), [])
+    damage = random.choice(variants) if variants else ""
+    partners = bundle.get("partners") or {}
+    partner = partners.get(anim.get("category", "")) or partners.get("Uncle") or {}
+    injections = _resolve_injections(bundle, selections)
 
-    text = (
-        tpl.replace("{SUBJECT_TAG}", st.get("subject_tag", "character"))
-        .replace("{STYLE_LINE}", st.get("style_line", ""))
-        .replace("{DESC_STYLE}", st.get("desc_style", ""))
-        .replace("{BACKDROP}", bd)
-        .replace("{LOOP_RULE}", loop_rule)
-    )
+    # partner_desc may inject {STYLE_MATCH}, so it must run before the axes;
+    # {STYLE_MATCH} may inject {PARTNER_PRONOUN}/{PARTNER_POSS}, so those run after.
+    text = tpl.replace("{PARTNER_DESC}", partner.get("desc", ""))
+    text = text.replace("{PARTNER_RETENTION}", partner.get("retention", ""))
+    for placeholder, value in injections.items():
+        text = text.replace(placeholder, value)
+    text = text.replace("{PARTNER_PRONOUN}", partner.get("pronoun", "he"))
+    text = text.replace("{PARTNER_POSS}", partner.get("poss", "his"))
+    text = text.replace("{LOOP_RULE}", loop_rule)
+    text = text.replace("{DAMAGE}", damage)
+    text = text.replace("{BODY_DESC}", body_desc)
+    text = text.replace("{RETENTION_KEEP}", _retention_keep(body_desc))
     return re.sub(r"  +", " ", text).strip()
 
 
@@ -317,7 +463,7 @@ def _list_bg_removal_models() -> list[str]:
         bg_dir = os.path.join(folder_paths.models_dir, "background_removal")
         if os.path.isdir(bg_dir):
             models = [f for f in os.listdir(bg_dir) if f.endswith((".safetensors", ".pt", ".pth"))]
-    return ["none (use bg_mode keyer)"] + sorted(models)
+    return ["none (use bg_mode keyer)"] + sorted(models) + ([_RMBG3_LABEL] if _rmbg3_available() else [])
 
 
 def get_all_options() -> dict:
@@ -330,7 +476,13 @@ def get_all_options() -> dict:
         "bg_models": _list_bg_removal_models(),
         "styles": bundle.get("styles", {}),
         "backdrops": bundle.get("backdrops", {}),
+        "cameras": bundle.get("cameras", {}),
+        "framings": bundle.get("framings", {}),
+        "shot_sizes": bundle.get("shot_sizes", {}),
+        "injections": bundle.get("injections", []),
+        "partners": bundle.get("partners", {}),
         "animations": bundle.get("animations", {}),
+        "damage_variants": bundle.get("damage_variants", {}),
         "loop_rule_text": _LOOP_RULE_TEXT,
     }
 
@@ -388,6 +540,12 @@ def _normalize_rgba(images: torch.Tensor) -> torch.Tensor:
     return torch.cat([images[..., :3].float().clamp(0.0, 1.0), alpha], dim=-1)
 
 
+def _video_frames(rgba: torch.Tensor) -> torch.Tensor:
+    bg_prev = torch.tensor([0.14, 0.15, 0.18], dtype=torch.float32).view(1, 1, 1, 3)
+    a = rgba[..., 3:4]
+    return (rgba[..., :3] * a + bg_prev * (1.0 - a)).clamp(0.0, 1.0)
+
+
 def _run_matting_and_thumbs(nid: str, raw_images: torch.Tensor, cfg: dict, external_mask=None):
     bg_removal_model = cfg.get("bg_removal_model", "none (use bg_mode keyer)")
     bg_mode = cfg.get("bg_mode", "auto_border")
@@ -400,7 +558,9 @@ def _run_matting_and_thumbs(nid: str, raw_images: torch.Tensor, cfg: dict, exter
 
     sel_mask = external_mask
     if sel_mask is None and bg_removal_model and not bg_removal_model.startswith("none"):
-        if "LoadBackgroundRemovalModel" in nodes.NODE_CLASS_MAPPINGS and "RemoveBackground" in nodes.NODE_CLASS_MAPPINGS:
+        if bg_removal_model == _RMBG3_LABEL:
+            sel_mask = _rmbg3_masks(raw_images[..., :3])
+        elif "LoadBackgroundRemovalModel" in nodes.NODE_CLASS_MAPPINGS and "RemoveBackground" in nodes.NODE_CLASS_MAPPINGS:
             bg_model = _get_cached_bg_model(bg_removal_model)
             chunks = []
             for i0 in range(0, raw_images.shape[0], 4):
@@ -524,7 +684,7 @@ def compute_best_loop_indices(
     return [s + idx for idx in range(best_i, best_j, stride)]
 
 
-def _build_from_state(raw_rgba: torch.Tensor, state: dict, mirrored: bool = False):
+def _build_from_state(raw_rgba: torch.Tensor, state: dict, mirrored: bool = False, build_sheet: bool = True):
     total = int(raw_rgba.shape[0])
     seq = state.get("sequence") or []
     valid_seq = []
@@ -556,14 +716,15 @@ def _build_from_state(raw_rgba: torch.Tensor, state: dict, mirrored: bool = Fals
         frame_indices=indices,
         frame_offsets=offsets,
         seam_blend_frames=max(0, min(2, int(state.get("seam_blend_frames", 0)))),
+        build_sheet=build_sheet,
     )
     return aligned_rgba, sheet_rgba, atlas
 
 
 def _update_combined_manifest(
-    asset_dir: str, asset_slug: str, anim_key: str, sheet_file: str, atlas_file: str, atlas: dict, loop_anim: bool
+    manifest_dir: str, asset_slug: str, anim_key: str, sheet_file: str, atlas_file: str, atlas: dict, loop_anim: bool
 ):
-    manifest_path = os.path.join(asset_dir, f"{asset_slug}_animations.json")
+    manifest_path = os.path.join(manifest_dir, f"{asset_slug}_animations.json")
     manifest = {"asset": asset_slug, "updated_at": "", "animations": {}}
     if os.path.isfile(manifest_path):
         try:
@@ -597,20 +758,32 @@ def _update_combined_manifest(
     return manifest_path
 
 
-def export_from_cache(node_id: str, state: dict, mirrored: bool = False) -> dict:
-    if node_id not in _STUDIO_RGBA_CACHE:
+def export_from_cache(node_id: str, state: dict, mirrored: bool = False, item_key: str | None = None,
+                      action_tag: str | None = None) -> dict:
+    cache_key = item_key or node_id
+    if cache_key not in _STUDIO_RGBA_CACHE:
         raise ValueError("No cached frames yet. Run the node once first.")
-    st = state or {}
-    raw_rgba = _STUDIO_RGBA_CACHE[node_id]
+    st = dict(state or {})
+    if action_tag:
+        st["action_tag"] = action_tag
+    raw_rgba = _STUDIO_RGBA_CACHE[cache_key]
     aligned_rgba, sheet_rgba, atlas = _build_from_state(raw_rgba, st, mirrored=mirrored)
 
     asset_slug = _slugify(st.get("asset_name", "character"), "character")
     raw_action = _slugify(st.get("action_tag", "anim"), "anim")
     action_slug = _mirror_action_name(raw_action) if mirrored else raw_action
 
+    preset = st.get("prompt_preset") or ""
+    anim_def = (load_presets_bundle().get("animations", {}) or {}).get(preset) or {}
+    state_slug = _slugify(anim_def.get("state", ""), "")
+    category_slug = _slugify(anim_def.get("category", ""), "")
+    if state_slug == "custom":
+        state_slug = category_slug = ""
+
     root_folder = (st.get("export_root") or "H3Anim").strip().strip("/\\") or "H3Anim"
     out_dir = folder_paths.get_output_directory()
-    asset_dir = os.path.normpath(os.path.join(out_dir, root_folder, asset_slug))
+    asset_root = os.path.normpath(os.path.join(out_dir, root_folder, asset_slug))
+    asset_dir = os.path.normpath(os.path.join(asset_root, state_slug, category_slug)) if state_slug and category_slug else asset_root
     os.makedirs(asset_dir, exist_ok=True)
 
     base_stem = f"{asset_slug}_{action_slug}"
@@ -651,12 +824,14 @@ def export_from_cache(node_id: str, state: dict, mirrored: bool = False) -> dict
         saved.append(p)
 
     if st.get("update_manifest", True) and save_sheet and save_atlas:
+        sheet_rel = os.path.relpath(os.path.join(asset_dir, sheet_filename), asset_root).replace(os.sep, "/")
+        atlas_rel = os.path.relpath(os.path.join(asset_dir, atlas_filename), asset_root).replace(os.sep, "/")
         mp = _update_combined_manifest(
-            asset_dir=asset_dir,
+            manifest_dir=asset_root,
             asset_slug=asset_slug,
             anim_key=action_slug,
-            sheet_file=sheet_filename,
-            atlas_file=atlas_filename,
+            sheet_file=sheet_rel,
+            atlas_file=atlas_rel,
             atlas=atlas,
             loop_anim=bool(st.get("loop_anim", True)),
         )
@@ -668,6 +843,503 @@ def export_from_cache(node_id: str, state: dict, mirrored: bool = False) -> dict
         "saved_count": len(saved),
         "mirrored": mirrored,
     }
+
+
+def export_batch(node_id: str, state: dict, indices=None, mirrored: bool = False) -> dict:
+    items = _BATCH_CACHE.get(node_id) or []
+    if not items:
+        result = export_from_cache(node_id, state, mirrored=mirrored)
+        return {"results": [{"index": 0, "preset": "", "action_tag": "", **result}], "count": 1,
+                "export_dir": result.get("export_dir", "")}
+    selected = items if indices is None else [
+        items[i] for i in indices if isinstance(i, int) and 0 <= i < len(items)
+    ]
+    st = dict(state or {})
+    if len(items) > 1:
+        st["sequence"] = []
+    results = []
+    for it in selected:
+        st_item = dict(st)
+        st_item["prompt_preset"] = it.get("preset") or st.get("prompt_preset", "")
+        res = export_from_cache(
+            node_id, st_item, mirrored=mirrored, item_key=it["item_key"], action_tag=it["action_tag"]
+        )
+        results.append({
+            "index": it["index"],
+            "preset": it["preset"],
+            "action_tag": it["action_tag"],
+            **res,
+        })
+    return {
+        "results": results,
+        "count": len(results),
+        "export_dir": results[0]["export_dir"] if results else "",
+    }
+
+
+def export_video_from_cache(node_id: str, state: dict, mirrored: bool = False) -> dict:
+    if node_id not in _STUDIO_RGBA_CACHE:
+        raise ValueError("No cached frames yet. Run the node once first.")
+    if "CreateVideo" not in nodes.NODE_CLASS_MAPPINGS:
+        raise RuntimeError("[H3Anim] ComfyUI node 'CreateVideo' was not found.")
+    st = dict(state or {})
+    rgba = _STUDIO_RGBA_CACHE[node_id]
+    if mirrored:
+        rgba = torch.flip(rgba, dims=[2])
+    fps = max(1, min(60, int(st.get("fps", 12))))
+    (video,) = _call_core("CreateVideo", images=_video_frames(rgba), fps=fps)
+
+    root = (st.get("export_root") or "H3Anim").strip().strip("/\\") or "H3Anim"
+    prefix = f"{root}/loop_{_slugify(st.get('asset_name', 'character'), 'character')}_{_slugify(st.get('action_tag', 'anim'), 'anim')}"
+    width, height = video.get_dimensions()
+    full_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
+        prefix, folder_paths.get_output_directory(), width, height
+    )
+    name = f"{filename}_{counter:05}_.mp4"
+    video.save_to(os.path.join(full_folder, name))
+    return {
+        "filename": name,
+        "subfolder": subfolder,
+        "type": "output",
+        "fps": fps,
+        "frame_count": int(rgba.shape[0]),
+        "width": width,
+        "height": height,
+    }
+
+
+def _build_model(unet_name, sparse_attention, sparse_keep_percent, lora_name, lora_strength):
+    model = _load_unet(unet_name)
+    if sparse_attention != "none" and "BlockSparseAttention" in nodes.NODE_CLASS_MAPPINGS:
+        (model,) = _call_core(
+            "BlockSparseAttention",
+            model=model,
+            selection={"selection": sparse_attention, "keep_percent": sparse_keep_percent},
+            start_percent=0.2,
+            end_percent=1.0,
+            dense_blocks="",
+            min_tokens=12288,
+            extra_tokens=256,
+            sink_conditioning="exact_kv_and_rows",
+            verbose=False,
+        )
+
+    if lora_name and lora_name != "none" and abs(lora_strength) > 1e-4:
+        (model,) = _call_core(
+            "LoraLoaderModelOnly", model=model, lora_name=lora_name, strength_model=lora_strength
+        )
+    return model
+
+
+def _release_clip():
+    cached = _MODEL_CACHE.pop("clip", None)
+    if cached is None:
+        return
+    mm.unload_model_and_clones(cached[1].patcher)
+    mm.soft_empty_cache()
+
+
+def _encode_one(nid, cfg, opts, bundle, ref_image_1, ref_image_2, ref_image_3,
+                first_frame, last_frame, external_mask, model_cache):
+    t_all = time.perf_counter()
+    anims = bundle.get("animations", {})
+    anim_names = list(anims.keys())
+
+    unet_name = cfg.get("unet_name") or _pick_match(opts["unets"], ["triprism", "10eros", "ref2va", "minimax_h3", "h3"])
+    clip_name = cfg.get("clip_name") or _pick_match(opts["clips"], ["qwen3vl", "minimax"])
+    video_vae_name = cfg.get("video_vae_name") or _pick_match(opts["vaes"], ["minimax_h3_video_vae_int8", "minimax_h3_video_vae_fp16", "video_vae"])
+    lora_name = cfg.get("lora_name") or "none"
+    lora_strength = float(cfg.get("lora_strength", 1.0))
+    mode = cfg.get("mode", "Reference to Video (Ref2VA)")
+    prompt_preset = cfg.get("prompt_preset") or (anim_names[1] if len(anim_names) > 1 else anim_names[0])
+    selections = _selections_from_cfg(bundle, cfg)
+    loop_lock = bool(cfg.get("loop_lock", True))
+    hard_loop_fl2va = bool(cfg.get("hard_loop_fl2va", True))
+
+    body_desc = compile_body_desc(cfg.get("char_height", ""), cfg.get("char_build", ""), cfg.get("char_age", ""))
+    final_prompt = (cfg.get("prompt") or "").strip()
+    tpl = (anims.get(prompt_preset) or {}).get("template", "")
+    if tpl and not final_prompt:
+        final_prompt = compile_preset_prompt(bundle, prompt_preset, selections, loop_lock, body_desc)
+    if "{BODY_DESC}" in final_prompt:
+        final_prompt = final_prompt.replace("{BODY_DESC}", body_desc)
+    if "{RETENTION_KEEP}" in final_prompt:
+        final_prompt = final_prompt.replace("{RETENTION_KEEP}", _retention_keep(body_desc))
+    if "{CAMERA}" in final_prompt:
+        final_prompt = final_prompt.replace("{CAMERA}", _resolve_injections(bundle, selections).get("{CAMERA}", ""))
+    if "<Subject 2>" not in final_prompt:
+        if ref_image_2 is not None or ref_image_3 is not None:
+            print("[H3Anim] Prompt defines <Subject 1> only; ref_image_2/3 skipped.")
+        ref_image_2 = None
+        ref_image_3 = None
+
+    w = _snap_dim(int(cfg.get("width", 768)))
+    h = _snap_dim(int(cfg.get("height", 768)))
+    duration_sec = float(cfg.get("duration_sec", 2.0))
+    exact_frames = int(cfg.get("exact_frames_override", 0))
+    length = _snap_h3_length(duration_sec, exact_frames)
+
+    steps = int(cfg.get("steps", 8))
+    sampler_name = cfg.get("sampler_name", "res_multistep")
+    scheduler = cfg.get("scheduler", "simple")
+    sparse_attention = cfg.get("sparse_attention", "sla")
+    sparse_keep_percent = float(cfg.get("sparse_keep_percent", 10.0))
+    seed = int(cfg.get("seed", 123456))
+
+    effective_last = (
+        (first_frame if first_frame is not None else ref_image_1)
+        if (hard_loop_fl2va and last_frame is None)
+        else last_frame
+    )
+
+    gen_key = (
+        unet_name,
+        clip_name,
+        video_vae_name,
+        lora_name,
+        round(lora_strength, 4),
+        mode,
+        final_prompt,
+        w,
+        h,
+        length,
+        steps,
+        sampler_name,
+        scheduler,
+        sparse_attention,
+        round(sparse_keep_percent, 2),
+        seed,
+        _tensor_sig(ref_image_1),
+        _tensor_sig(ref_image_2),
+        _tensor_sig(ref_image_3),
+        _tensor_sig(first_frame),
+        _tensor_sig(effective_last),
+    )
+
+    if gen_key in _RAW_VIDEO_CACHE:
+        print("[H3Anim] Reusing cached H3 video frames.")
+        return {
+            "nid": nid,
+            "cfg": cfg,
+            "raw_images": _RAW_VIDEO_CACHE[gen_key],
+            "prompt_preset": prompt_preset,
+            "final_prompt": final_prompt,
+            "seed": seed,
+            "gen_key": gen_key,
+            "is_new": False,
+            "gen_parts": [],
+            "t_all": t_all,
+        }
+
+    t0 = time.perf_counter()
+    model_key = (unet_name, sparse_attention, round(sparse_keep_percent, 2), lora_name, round(lora_strength, 4))
+    if model_cache.get("key") == model_key:
+        model = model_cache["model"]
+    else:
+        model = _build_model(unet_name, sparse_attention, sparse_keep_percent, lora_name, lora_strength)
+        model_cache["key"] = model_key
+        model_cache["model"] = model
+    clip = _get_cached_clip(clip_name)
+    vae = _get_cached_vae(video_vae_name)
+    t_load = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    if mode == "Image to Video (FL2VA)" and "MiniMaxH3ImageToVideo" in nodes.NODE_CLASS_MAPPINGS:
+        img_start = first_frame if first_frame is not None else ref_image_1
+        positive, latent = _call_core(
+            "MiniMaxH3ImageToVideo",
+            clip=clip,
+            vae=vae,
+            audio_vae=None,
+            first_frame=img_start,
+            last_frame=effective_last,
+            prompt=final_prompt,
+            width=w,
+            height=h,
+            length=length,
+        )
+    else:
+        ref_dict = {}
+        if ref_image_1 is not None:
+            ref_dict["ref_image_0"] = ref_image_1
+        if ref_image_2 is not None:
+            ref_dict["ref_image_1"] = ref_image_2
+        if ref_image_3 is not None:
+            ref_dict["ref_image_2"] = ref_image_3
+
+        positive, latent = _call_core(
+            "MiniMaxH3ReferenceToVideo",
+            clip=clip,
+            vae=vae,
+            audio_vae=None,
+            ref_images=ref_dict if ref_dict else None,
+            prompt=final_prompt,
+            width=w,
+            height=h,
+            length=length,
+            ref_image_size="match",
+        )
+    t_cond = time.perf_counter() - t0
+
+    return {
+        "nid": nid,
+        "cfg": cfg,
+        "model": model,
+        "vae": vae,
+        "positive": positive,
+        "latent": latent,
+        "prompt_preset": prompt_preset,
+        "final_prompt": final_prompt,
+        "seed": seed,
+        "sampler_name": sampler_name,
+        "scheduler": scheduler,
+        "steps": steps,
+        "gen_key": gen_key,
+        "is_new": True,
+        "gen_parts": [f"load {t_load:.1f}s", f"cond {t_cond:.1f}s"],
+        "t_all": t_all,
+    }
+
+
+def _sample_one(job):
+    t0 = time.perf_counter()
+    (noise,) = _call_core("RandomNoise", noise_seed=job["seed"])
+    (guider,) = _call_core("BasicGuider", model=job["model"], conditioning=job["positive"])
+    (sampler,) = _call_core("KSamplerSelect", sampler_name=job["sampler_name"])
+    (sigmas,) = _call_core("BasicScheduler", model=job["model"], scheduler=job["scheduler"], steps=job["steps"], denoise=1.0)
+    sampled_latent, _ = _call_core(
+        "SamplerCustomAdvanced",
+        noise=noise,
+        guider=guider,
+        sampler=sampler,
+        sigmas=sigmas,
+        latent_image=job["latent"],
+    )
+    job["gen_parts"].append(f"sample {time.perf_counter() - t0:.1f}s")
+
+    t0 = time.perf_counter()
+    (raw_images,) = _call_core("VAEDecode", samples=sampled_latent, vae=job["vae"])
+    job["gen_parts"].append(f"vae {time.perf_counter() - t0:.1f}s")
+    raw_images = raw_images.detach().cpu()
+
+    if len(_RAW_VIDEO_CACHE) >= 2:
+        _RAW_VIDEO_CACHE.pop(next(iter(_RAW_VIDEO_CACHE)))
+    _RAW_VIDEO_CACHE[job["gen_key"]] = raw_images
+    job["raw_images"] = raw_images
+
+
+def _write_sheet_image(sheet_rgba: torch.Tensor, cfg: dict) -> dict:
+    fmt = "png" if str(cfg.get("sheet_format", "webp")).strip().lower() == "png" else "webp"
+    quality = max(1, min(100, int(cfg.get("sheet_quality", 80))))
+    prefix = str(cfg.get("sheet_prefix") or "H3Anim/sheet").strip() or "H3Anim/sheet"
+    height, width = int(sheet_rgba.shape[0]), int(sheet_rgba.shape[1])
+    full_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
+        prefix, folder_paths.get_output_directory(), width, height
+    )
+    name = f"{filename}_{counter:05}_.{fmt}"
+    path = os.path.join(full_folder, name)
+    image = Image.fromarray((sheet_rgba.clamp(0.0, 1.0) * 255.0).round().to(torch.uint8).numpy(), "RGBA")
+    if fmt == "webp":
+        image.save(path, "WEBP", quality=quality, method=0)
+    else:
+        image.save(path, "PNG", compress_level=4)
+    return {"filename": name, "subfolder": subfolder, "bytes": os.path.getsize(path)}
+
+
+def _finish_one(nid, raw_images, cfg, pack_cfg, keep_aligned, prompt_preset, final_prompt, seed,
+                is_new_generation, external_mask, gen_parts, t_all):
+    t0 = time.perf_counter()
+    matted_rgba, preview_files, src_w, src_h, scale = _run_matting_and_thumbs(
+        nid, raw_images, cfg, external_mask=external_mask
+    )
+    t_matte = time.perf_counter() - t0
+
+    # Save to disk history only when H3 produced new frames.
+    if is_new_generation:
+        t0 = time.perf_counter()
+        _save_to_history(
+            raw_images=raw_images,
+            matted_rgba=matted_rgba,
+            meta={
+                "asset_name": _slugify(cfg.get("asset_name", "character"), "character"),
+                "action_tag": _slugify(cfg.get("action_tag", "anim"), "anim"),
+                "prompt_preset": prompt_preset,
+                "prompt": final_prompt,
+                "seed": seed,
+            },
+            thumb_files=preview_files,
+            src_w=src_w,
+            src_h=src_h,
+            scale=scale,
+        )
+        t_save = time.perf_counter() - t0
+        parts = gen_parts + [f"matte {t_matte:.1f}s", f"save {t_save:.1f}s"]
+    else:
+        parts = gen_parts + [f"matte {t_matte:.1f}s"]
+    # Build and write this run's sprite sheet here so both overlap the next item's sampling.
+    t0 = time.perf_counter()
+    aligned_rgba, sheet_rgba, atlas = _build_from_state(matted_rgba, pack_cfg)
+    t_pack = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    sheet_file = _write_sheet_image(sheet_rgba[0], cfg)
+    t_write = time.perf_counter() - t0
+
+    parts.append(f"pack {t_pack:.1f}s")
+    parts.append(f"write {t_write:.1f}s")
+    print(f"[H3Anim] timing | {prompt_preset} | {' · '.join(parts)} | total {time.perf_counter() - t_all:.1f}s")
+    print(f"[H3Anim] sheet: {sheet_file['subfolder']}/{sheet_file['filename']} ({sheet_file['bytes'] / 1e6:.1f}MB)")
+
+    return {
+        "matted_rgba": matted_rgba,
+        "aligned_rgba": aligned_rgba if keep_aligned else None,
+        "sheet": sheet_rgba,
+        "atlas": atlas,
+        "raw_images": raw_images,
+        "preview_files": preview_files,
+        "src_w": src_w,
+        "src_h": src_h,
+        "scale": scale,
+    }
+
+
+def _generate_pipeline(queue, nid, cfg, pack_cfg, opts, bundle, ref_image_1, ref_image_2, ref_image_3,
+                       first_frame, last_frame, external_mask):
+    import queue as queue_mod
+    import threading
+
+    keep_aligned = len(queue) == 1
+    model_cache = {}
+    jobs = []
+    t_encode = time.perf_counter()
+    for i, item in enumerate(queue):
+        item_cfg = dict(cfg)
+        item_cfg["prompt_preset"] = item["preset"]
+        item_cfg["action_tag"] = item["tag"]
+        item_cfg["prompt"] = ""
+        nid_item = nid if len(queue) == 1 else f"{nid}_{i + 1}"
+        jobs.append(_encode_one(
+            nid_item, item_cfg, opts, bundle,
+            ref_image_1, ref_image_2, ref_image_3,
+            first_frame, last_frame, external_mask, model_cache,
+        ))
+    print(f"[H3Anim] pipeline: encoded {len(queue)} item(s) in {time.perf_counter() - t_encode:.1f}s")
+    _release_clip()
+
+    pending = queue_mod.Queue()
+    results = {}
+    errors = []
+
+    matte_model = str(cfg.get("bg_removal_model") or "").strip().lower()
+    if matte_model and not matte_model.startswith("none"):
+        # Model matting (BiRefNet/rmbg3) shares the dynamic loader with sampling; running it on
+        # another thread while the DiT samples crashes (access violation). Keep it inline.
+        print("[H3Anim] pipeline: model matte selected - matting runs inline")
+        for i, job in enumerate(jobs):
+            if job["is_new"]:
+                _sample_one(job)
+            results[i] = _finish_one(
+                job["nid"], job["raw_images"], job["cfg"], pack_cfg, keep_aligned,
+                job["prompt_preset"], job["final_prompt"], job["seed"],
+                job["is_new"], external_mask, job["gen_parts"], job["t_all"],
+            )
+        return [results[i] for i in range(len(queue))]
+
+    def matte_worker(stream):
+        with torch.cuda.stream(stream):
+            while True:
+                idx = pending.get()
+                if idx is None:
+                    break
+                job = jobs[idx]
+                try:
+                    results[idx] = _finish_one(
+                        job["nid"], job["raw_images"], job["cfg"], pack_cfg, keep_aligned,
+                        job["prompt_preset"], job["final_prompt"], job["seed"],
+                        job["is_new"], external_mask, job["gen_parts"], job["t_all"],
+                    )
+                except Exception as exc:
+                    errors.append((idx, exc))
+
+    worker = threading.Thread(target=matte_worker, args=(torch.cuda.Stream(),), daemon=True)
+    worker.start()
+    print("[H3Anim] pipeline: sampling with matting overlapped")
+    for i, job in enumerate(jobs):
+        if job["is_new"]:
+            _sample_one(job)
+        pending.put(i)
+    pending.put(None)
+    worker.join()
+
+    for idx, exc in errors:
+        job = jobs[idx]
+        print(f"[H3Anim] matte thread failed on {job['prompt_preset']}: {exc}; retrying on main stream")
+        results[idx] = _finish_one(
+            job["nid"], job["raw_images"], job["cfg"], pack_cfg, keep_aligned,
+            job["prompt_preset"], job["final_prompt"], job["seed"],
+            job["is_new"], external_mask, job["gen_parts"], job["t_all"],
+        )
+    return [results[i] for i in range(len(queue))]
+
+
+def _preset_tag(anim: dict, name_style: str) -> str:
+    words = anim.get("tag_words") or anim.get("tag_compass") or "anim"
+    compass = anim.get("tag_compass") or anim.get("tag_words") or "anim"
+    return compass if name_style == "compass" else words
+
+
+def _queue_from_cfg(cfg: dict, anims: dict) -> list[dict]:
+    style = cfg.get("name_style") or "words"
+    items = []
+    queue = cfg.get("batch_queue")
+    if isinstance(queue, list):
+        for entry in queue:
+            if isinstance(entry, str):
+                preset, tag = entry, ""
+            elif isinstance(entry, dict):
+                preset, tag = entry.get("preset"), entry.get("action_tag") or entry.get("tag") or ""
+            else:
+                continue
+            if preset not in anims:
+                continue
+            anim = anims[preset]
+            stored = str(tag or "").strip()
+            if stored and stored not in (anim.get("tag_words"), anim.get("tag_compass")):
+                out_tag = stored
+            else:
+                out_tag = _preset_tag(anim, style)
+            items.append({"preset": preset, "tag": _slugify(out_tag or "anim", "anim")})
+    if not items:
+        preset = cfg.get("prompt_preset")
+        if preset not in anims:
+            preset = next(iter(anims), "Custom (Use Prompt Box)")
+        anim = anims.get(preset, {})
+        custom_tag = str(cfg.get("action_tag") or "").strip()
+        if custom_tag and custom_tag not in (anim.get("tag_words"), anim.get("tag_compass")):
+            out_tag = custom_tag
+        else:
+            out_tag = _preset_tag(anim, style) if anim else (custom_tag or "anim")
+        items.append({"preset": preset, "tag": _slugify(out_tag or "anim", "anim")})
+    return items
+
+
+def _pack_runs(runs: list[dict], all_frames: torch.Tensor, pack_cfg: dict):
+    """Stack the per-run sheets built in the matte worker; only the aligned pass is left here."""
+    if len(runs) == 1:
+        return runs[0]["aligned_rgba"], runs[0]["sheet"], [runs[0]["atlas"]]
+    aligned_all, _, _ = _build_from_state(all_frames, pack_cfg, build_sheet=False)
+    sheets = [run["sheet"][0] for run in runs]
+    atlases = [run["atlas"] for run in runs]
+    if len({tuple(s.shape) for s in sheets}) > 1:
+        max_h = max(s.shape[0] for s in sheets)
+        max_w = max(s.shape[1] for s in sheets)
+        padded = []
+        for s in sheets:
+            canvas = torch.zeros((max_h, max_w, s.shape[2]), dtype=s.dtype, device=s.device)
+            canvas[:s.shape[0], :s.shape[1]] = s
+            padded.append(canvas)
+        sheets = padded
+    return aligned_all, torch.stack(sheets, dim=0), atlases
 
 
 class H3AnimOneNode:
@@ -696,6 +1368,16 @@ class H3AnimOneNode:
     OUTPUT_NODE = True
     CATEGORY = "H3Anim"
 
+    @classmethod
+    def IS_CHANGED(cls, config_json="{}", **kwargs):
+        try:
+            cfg = json.loads(config_json or "{}")
+        except Exception:
+            cfg = {}
+        if isinstance(cfg, dict) and cfg.get("reroll_damage", True):
+            return random.random()
+        return ""
+
     def run(
         self,
         config_json="{}",
@@ -718,185 +1400,57 @@ class H3AnimOneNode:
         opts = get_all_options()
         bundle = load_presets_bundle()
         anims = bundle.get("animations", {})
-        anim_names = list(anims.keys())
+        queue = _queue_from_cfg(cfg, anims)
 
-        unet_name = cfg.get("unet_name") or _pick_match(opts["unets"], ["10eros", "ref2va", "minimax_h3", "h3"])
-        clip_name = cfg.get("clip_name") or _pick_match(opts["clips"], ["qwen3vl", "minimax"])
-        video_vae_name = cfg.get("video_vae_name") or _pick_match(opts["vaes"], ["minimax_h3_video_vae", "video_vae"])
-        lora_name = cfg.get("lora_name") or "none"
-        lora_strength = float(cfg.get("lora_strength", 1.0))
-        mode = cfg.get("mode", "Reference to Video (Ref2VA)")
-        prompt_preset = cfg.get("prompt_preset") or (anim_names[1] if len(anim_names) > 1 else anim_names[0])
-        style_preset = cfg.get("style_preset") or "Realistic Pixel Art (Daggerfall 2.5D)"
-        backdrop_preset = cfg.get("backdrop_preset") or "Neutral Gray (#808080)"
-        loop_lock = bool(cfg.get("loop_lock", True))
-        hard_loop_fl2va = bool(cfg.get("hard_loop_fl2va", True))
+        pack_cfg = dict(cfg)
+        if len(queue) > 1:
+            pack_cfg["sequence"] = []
 
-        final_prompt = (cfg.get("prompt") or "").strip()
-        if not final_prompt and prompt_preset in anims:
-            final_prompt = compile_preset_prompt(bundle, prompt_preset, style_preset, backdrop_preset, loop_lock)
-
-        w = _snap_dim(int(cfg.get("width", 768)))
-        h = _snap_dim(int(cfg.get("height", 768)))
-        duration_sec = float(cfg.get("duration_sec", 2.0))
-        exact_frames = int(cfg.get("exact_frames_override", 0))
-        length = _snap_h3_length(duration_sec, exact_frames)
-
-        steps = int(cfg.get("steps", 8))
-        sampler_name = cfg.get("sampler_name", "res_multistep")
-        scheduler = cfg.get("scheduler", "simple")
-        sparse_attention = cfg.get("sparse_attention", "sla")
-        sparse_keep_percent = float(cfg.get("sparse_keep_percent", 10.0))
-        seed = int(cfg.get("seed", 123456))
-
-        effective_last = (
-            (first_frame if first_frame is not None else ref_image_1)
-            if (hard_loop_fl2va and last_frame is None)
-            else last_frame
+        t_queue = time.perf_counter()
+        runs = _generate_pipeline(
+            queue, nid, cfg, pack_cfg, opts, bundle,
+            ref_image_1, ref_image_2, ref_image_3,
+            first_frame, last_frame, external_mask,
         )
+        t_pipeline = time.perf_counter() - t_queue
 
-        gen_key = (
-            unet_name,
-            clip_name,
-            video_vae_name,
-            lora_name,
-            round(lora_strength, 4),
-            mode,
-            final_prompt,
-            w,
-            h,
-            length,
-            steps,
-            sampler_name,
-            scheduler,
-            sparse_attention,
-            round(sparse_keep_percent, 2),
-            seed,
-            _tensor_sig(ref_image_1),
-            _tensor_sig(ref_image_2),
-            _tensor_sig(ref_image_3),
-            _tensor_sig(first_frame),
-            _tensor_sig(effective_last),
-        )
-
-        is_new_generation = gen_key not in _RAW_VIDEO_CACHE
-        if not is_new_generation:
-            print("[H3Anim] Reusing cached H3 video frames.")
-            raw_images = _RAW_VIDEO_CACHE[gen_key]
-        else:
-            model = _load_unet(unet_name)
-            clip = _get_cached_clip(clip_name)
-            vae = _get_cached_vae(video_vae_name)
-
-            if sparse_attention != "none" and "BlockSparseAttention" in nodes.NODE_CLASS_MAPPINGS:
-                (model,) = _call_core(
-                    "BlockSparseAttention",
-                    model=model,
-                    selection={"selection": sparse_attention, "keep_percent": sparse_keep_percent},
-                    start_percent=0.2,
-                    end_percent=1.0,
-                    dense_blocks="",
-                    min_tokens=12288,
-                    extra_tokens=256,
-                    sink_conditioning="exact_kv_and_rows",
-                    verbose=False,
-                )
-
-            if lora_name and lora_name != "none" and abs(lora_strength) > 1e-4:
-                (model,) = _call_core(
-                    "LoraLoaderModelOnly", model=model, lora_name=lora_name, strength_model=lora_strength
-                )
-
-            if mode == "Image to Video (FL2VA)" and "MiniMaxH3ImageToVideo" in nodes.NODE_CLASS_MAPPINGS:
-                img_start = first_frame if first_frame is not None else ref_image_1
-                positive, latent = _call_core(
-                    "MiniMaxH3ImageToVideo",
-                    clip=clip,
-                    vae=vae,
-                    audio_vae=None,
-                    first_frame=img_start,
-                    last_frame=effective_last,
-                    prompt=final_prompt,
-                    width=w,
-                    height=h,
-                    length=length,
-                )
-            else:
-                ref_dict = {}
-                if ref_image_1 is not None:
-                    ref_dict["ref_image_0"] = ref_image_1
-                if ref_image_2 is not None:
-                    ref_dict["ref_image_1"] = ref_image_2
-                if ref_image_3 is not None:
-                    ref_dict["ref_image_2"] = ref_image_3
-
-                positive, latent = _call_core(
-                    "MiniMaxH3ReferenceToVideo",
-                    clip=clip,
-                    vae=vae,
-                    audio_vae=None,
-                    ref_images=ref_dict if ref_dict else None,
-                    prompt=final_prompt,
-                    width=w,
-                    height=h,
-                    length=length,
-                    ref_image_size="match",
-                )
-
-            (noise,) = _call_core("RandomNoise", noise_seed=seed)
-            (guider,) = _call_core("BasicGuider", model=model, conditioning=positive)
-            (sampler,) = _call_core("KSamplerSelect", sampler_name=sampler_name)
-            (sigmas,) = _call_core("BasicScheduler", model=model, scheduler=scheduler, steps=steps, denoise=1.0)
-            sampled_latent, _ = _call_core(
-                "SamplerCustomAdvanced",
-                noise=noise,
-                guider=guider,
-                sampler=sampler,
-                sigmas=sigmas,
-                latent_image=latent,
-            )
-            (raw_images,) = _call_core("VAEDecode", samples=sampled_latent, vae=vae)
-            raw_images = raw_images.detach().cpu()
-
-            if len(_RAW_VIDEO_CACHE) >= 2:
-                _RAW_VIDEO_CACHE.pop(next(iter(_RAW_VIDEO_CACHE)))
-            _RAW_VIDEO_CACHE[gen_key] = raw_images
-
+        matted_rgba = torch.cat([r["matted_rgba"] for r in runs], dim=0)
+        raw_images = torch.cat([r["raw_images"] for r in runs], dim=0)
+        preview_files = [f for r in runs for f in r["preview_files"]]
         _LAST_RAW_FOR_NODE[nid] = raw_images
+        _STUDIO_RGBA_CACHE[nid] = matted_rgba
 
-        matted_rgba, preview_files, src_w, src_h, scale = _run_matting_and_thumbs(
-            nid, raw_images, cfg, external_mask=external_mask
-        )
+        _BATCH_CACHE[nid] = [
+            {
+                "index": i,
+                "preset": item["preset"],
+                "action_tag": item["tag"],
+                "item_key": nid if len(queue) == 1 else f"{nid}_{i + 1}",
+                "frames": int(run["matted_rgba"].shape[0]),
+            }
+            for i, (item, run) in enumerate(zip(queue, runs))
+        ]
+        # matted_rgba now holds every frame; drop the per-run copies before stacking sheets.
+        for run in runs:
+            run["matted_rgba"] = None
 
-        # Save to disk history only when H3 produced new frames.
-        if is_new_generation:
-            _save_to_history(
-                raw_images=raw_images,
-                matted_rgba=matted_rgba,
-                meta={
-                    "asset_name": _slugify(cfg.get("asset_name", "character"), "character"),
-                    "action_tag": _slugify(cfg.get("action_tag", "anim"), "anim"),
-                    "prompt_preset": prompt_preset,
-                    "prompt": final_prompt,
-                    "seed": seed,
-                },
-                thumb_files=preview_files,
-                src_w=src_w,
-                src_h=src_h,
-                scale=scale,
-            )
-
-        aligned_rgba, sheet_rgba, atlas = _build_from_state(matted_rgba, cfg)
+        t_pack = time.perf_counter()
+        aligned_rgba, sheet_rgba, atlas_list = _pack_runs(runs, matted_rgba, pack_cfg)
+        t_pack = time.perf_counter() - t_pack
+        print(f"[H3Anim] queue: {len(queue)} item(s) generated in {t_pipeline:.1f}s | pack {t_pack:.1f}s")
+        asset_slug = _slugify(cfg.get("asset_name", "character"), "character")
+        for item, atlas in zip(queue, atlas_list):
+            atlas.setdefault("meta", {})
+            atlas["meta"]["asset"] = asset_slug
+            atlas["meta"]["action"] = item["tag"]
         aligned_mask = aligned_rgba[..., 3]
-        atlas_str = json.dumps(atlas, indent=2)
-        fps = max(1, min(60, int(cfg.get("fps", 12))))
+        atlas_str = json.dumps(atlas_list[0] if len(atlas_list) == 1 else atlas_list, indent=2)
+        fps = max(1, min(60, int(pack_cfg.get("fps", 12))))
 
         loop_video = None
-        if "CreateVideo" in nodes.NODE_CLASS_MAPPINGS:
-            bg_prev = torch.tensor([0.14, 0.15, 0.18], dtype=torch.float32).view(1, 1, 1, 3)
-            a = aligned_rgba[..., 3:4]
-            rgb_prev = (aligned_rgba[..., :3] * a + bg_prev * (1.0 - a)).clamp(0.0, 1.0)
-            (loop_video,) = _call_core("CreateVideo", images=rgb_prev, fps=fps)
+        # loop_video="off" keeps the mp4 out of the graph entirely; export it on demand instead.
+        if str(cfg.get("loop_video", "on")).strip().lower() != "off" and "CreateVideo" in nodes.NODE_CLASS_MAPPINGS:
+            (loop_video,) = _call_core("CreateVideo", images=_video_frames(aligned_rgba), fps=fps)
 
         return {
             "ui": {
@@ -905,9 +1459,11 @@ class H3AnimOneNode:
                         "node_id": nid,
                         "total_frames": int(matted_rgba.shape[0]),
                         "preview_frames": preview_files,
-                        "src_w": src_w,
-                        "src_h": src_h,
-                        "thumb_scale": scale,
+                        "src_w": runs[0]["src_w"],
+                        "src_h": runs[0]["src_h"],
+                        "thumb_scale": runs[0]["scale"],
+                        "batch_count": len(runs),
+                        "batch_items": _BATCH_CACHE.get(nid, []),
                         "cache_bust": int(time.time() * 1000),
                     }
                 ]

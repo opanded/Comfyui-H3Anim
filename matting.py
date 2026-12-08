@@ -239,6 +239,7 @@ def stabilize_and_pack(
     frame_indices: list[int],
     frame_offsets: list[tuple[int, int]] | None = None,
     seam_blend_frames: int = 0,
+    build_sheet: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor, dict]:
     n, src_h, src_w, _ = rgba_frames.shape
 
@@ -313,7 +314,7 @@ def stabilize_and_pack(
                 dst_y = max(0, min(base_h - bh, (base_h - pad - bh) if stabilize_mode == "foot_baseline_center" else (base_h - bh) // 2))
                 aligned[i, dst_y:dst_y + bh, dst_x:dst_x + bw, :] = rgba_frames[i, y0:y1, x0:x1, :]
 
-    if frame_offsets:
+    if frame_offsets and any(dx or dy for dx, dy in frame_offsets):
         shifted = torch.zeros_like(aligned)
         for i in range(n):
             dx, dy = frame_offsets[i] if i < len(frame_offsets) else (0, 0)
@@ -326,14 +327,15 @@ def stabilize_and_pack(
     cols = min(columns if columns > 0 else max(1, math.ceil(math.sqrt(n))), max(1, n))
     rows = math.ceil(n / cols)
     sheet_h, sheet_w = rows * cell_h, cols * cell_w
-    sheet = torch.zeros((1, sheet_h, sheet_w, 4), dtype=torch.float32, device=aligned.device)
+    sheet = torch.zeros((1, sheet_h, sheet_w, 4), dtype=torch.float32, device=aligned.device) if build_sheet else None
 
     pivot_y = 1.0 if stabilize_mode == "foot_baseline_center" else 0.5
     atlas_frames = []
     for idx in range(n):
         r, c = idx // cols, idx % cols
         y, x = r * cell_h, c * cell_w
-        sheet[0, y:y + cell_h, x:x + cell_w, :] = aligned[idx]
+        if sheet is not None:
+            sheet[0, y:y + cell_h, x:x + cell_w, :] = aligned[idx]
         atlas_frames.append({
             "index": idx,
             "source_frame": frame_indices[idx] if idx < len(frame_indices) else idx,

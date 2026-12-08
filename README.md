@@ -59,11 +59,16 @@ Restart ComfyUI after installation. No separate Python package installation is r
 5. Press **Generate**. The node generates and decodes the video, then prepares the frames for the studio.
 6. In **Matte**, use an external mask, an optional background-removal model, or a background keyer to create transparency. Refine the alpha and edge settings.
 7. In **Studio**, preview the raw frames, select the frames for the animation, adjust their offsets, and configure frame rate and sprite-sheet layout.
-8. In **Export**, choose the asset and action names and export the desired files. Exports are written under ComfyUI's output directory, by default:
+8. In **Export**, choose the asset and action names and export the desired files. Exports are written under ComfyUI's output directory, classified by the preset's state and category, by default:
 
    ```text
    ComfyUI/output/H3Anim/<asset-name>/
+     <asset-name>_animations.json
+     <state>/<category>/<asset-name>_<action>_sheet.png
+     <state>/<category>/<asset-name>_<action>_atlas.json
    ```
+
+   The combined manifest stays at the asset root and records each sheet and atlas by its path relative to it, so existing flat exports keep working. Exports without a preset (custom prompt) are written directly under the asset folder.
 
 9. Use **History** to reload a recent generation for more editing or export.
 

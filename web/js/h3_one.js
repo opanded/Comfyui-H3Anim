@@ -1,6 +1,724 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
+// ===== 界面中文翻译（仅翻译显示文本，保留程序逻辑值） =====
+const H3A_I18N = {
+  "Match Reference (Auto)": "匹配参考图（自动）",
+  "Realistic Pixel Art (Daggerfall 2.5D)": "写实像素风（Daggerfall 2.5D）",
+  "Crisp Pixel Art (Retro Sprite)": "清晰像素风（复古精灵）",
+  "Realistic Studio (Photoreal)": "写实影棚（照片级）",
+  "2D Anime / VN Cel-Shaded": "2D 动漫 / 赛璐璐",
+  "Stylized 3D Character": "风格化 3D 角色",
+  "Neutral Gray (#808080)": "中性灰 (#808080)",
+  "Green Screen (#00FF00)": "绿幕 (#00FF00)",
+  "Dark Studio (#202228)": "深色影棚 (#202228)",
+  "White Studio (#FFFFFF)": "白色影棚 (#FFFFFF)",
+  "⚡ Generate": "⚡ 生成",
+  "✂️ Matte": "✂️ 抠像",
+  "🎞️ Studio": "🎞️ 工作室",
+  "📦 Export": "📦 导出",
+  "🕘 History": "🕘 历史",
+  "Asset Name": "资源名称",
+  "Action Tag": "动作标签",
+  "Tag Format": "标签格式",
+  "Category": "二阶分类",
+  "State": "一阶状态",
+  "Animation Preset": "动作预设",
+  "Style Injection": "风格注入",
+  "Backdrop Injection": "背景注入",
+  "Compiled Prompt": "编译后提示词",
+  "Width": "宽度",
+  "Height": "高度",
+  "Duration (sec)": "时长（秒）",
+  "Seed:": "种子：",
+  "🔄 Reload JSON": "🔄 重新加载 JSON",
+  "Loop Lock (Start == End Pose)": "循环锁定（首帧=末帧姿态）",
+  "FL2VA: First = Last Frame": "FL2VA：首帧 = 末帧",
+  "🎲 Random": "🎲 随机",
+  "🔒 Fixed": "🔒 固定",
+  "🔓 Auto": "🔓 自动",
+  "Models (UNET / CLIP / VAE / LoRA)": "模型（UNET / CLIP / VAE / LoRA）",
+  "Reference to Video (Ref2VA)": "参考生视频（Ref2VA）",
+  "Image to Video (FL2VA)": "图生视频（FL2VA）",
+  "H3 Mode": "H3 模式",
+  "Diffusion Model (UNET)": "扩散模型（UNET）",
+  "Text Encoder (CLIP)": "文本编码器（CLIP）",
+  "Video VAE": "视频 VAE",
+  "LoRA Strength": "LoRA 强度",
+  "Sampler & Attention (Steps / SLA / Override)": "采样器与注意力（步数 / SLA / 覆盖）",
+  "Steps": "步数",
+  "Sampler": "采样器",
+  "Scheduler": "调度器",
+  "Sparse Attn": "稀疏注意力",
+  "Keep %": "保留比例 %",
+  "Frames Override": "帧数覆盖",
+  "Fallback / Key Mode": "回退 / 抠像模式",
+  "Custom Hex": "自定义色值",
+  "Auto Border": "自动边界",
+  "Gray Studio": "灰色影棚",
+  "Green Screen": "绿幕",
+  "Magenta Screen": "品红幕",
+  "Blue Screen": "蓝幕",
+  "White": "白色",
+  "Black": "黑色",
+  "None (Keep RGB)": "无（保留 RGB）",
+  "none (use bg_mode keyer)": "无（使用色键模式）",
+  "AI Background Removal Model (BiRefNet)": "AI 背景移除模型（BiRefNet）",
+  "Edge Refine & Spill Suppression": "边缘细化与溢色抑制",
+  "Key Tolerance": "色键容差",
+  "Edge Softness": "边缘柔化",
+  "Spill / Halo Suppression": "溢色 / 光晕抑制",
+  "Alpha Erode / Dilate (px)": "Alpha 腐蚀 / 膨胀（像素）",
+  "Protect interior highlights (border flood-fill)": "保护内部高光（边界泛洪填充）",
+  "✂️ Apply Matting to Cached Clip (~0.4s)": "✂️ 对缓存片段应用抠像（约 0.4 秒）",
+  "Run node or load from History": "运行节点或从历史记录加载",
+  "Loop: Seq": "循环：序列",
+  "Ping-Pong": "往复",
+  "Loop: All": "循环：全部",
+  "FPS:": "帧率：",
+  "Seam: 0f": "接缝：0 帧",
+  "Seam: 1f": "接缝：1 帧",
+  "Seam: 2f": "接缝：2 帧",
+  "Grid": "棋盘格",
+  "Dark": "深色",
+  "Light": "浅色",
+  "Green": "绿色",
+  "✨ Auto Loop": "✨ 自动循环",
+  "⇄ Rev": "⇄ 反转",
+  "🔁 Ping": "🔁 往复",
+  "All": "全部",
+  "Clr": "清空",
+  "Active Sequence (0 frames)": "活动序列（0 帧）",
+  "◀ Mv": "◀ 左移",
+  "Mv ▶": "右移 ▶",
+  "+ Dup": "+ 复制",
+  "✕ Drop": "✕ 删除",
+  "Raw Filmstrip — Click: toggle | Shift+Click: range | Alt+Click: scrub": "原始胶片条 — 点击：切换 | Shift+点击：范围 | Alt+点击：预览",
+  "Stabilization / Anchor": "稳定化 / 锚点",
+  "Foot Baseline + Torso Center": "脚底基线 + 躯干居中",
+  "Bounding Box + Torso Center": "边界框 + 躯干居中",
+  "None (Original Framing)": "无（原始构图）",
+  "Match Height px (0 = Native)": "匹配高度（像素，0=原始）",
+  "Padding (px)": "内边距（像素）",
+  "Square Cell (0=auto)": "方形单元格（0=自动）",
+  "Columns (0=auto)": "列数（0=自动）",
+  "Output Root Folder": "输出根目录",
+  "Loop Seam Blend": "循环接缝混合",
+  "Off (0 frames)": "关闭（0 帧）",
+  "Light (1 frame)": "轻微（1 帧）",
+  "Smooth (2 frames)": "平滑（2 帧）",
+  "Only Export Sheet + Atlas JSON (Skip individual _f000 PNGs)": "仅导出图集 + Atlas JSON（跳过单张 _f000 PNG）",
+  "Overwrite existing action file (no _0001 clutter)": "覆盖已有动作文件（不产生 _0001 等副本）",
+  "Update combined <asset>_animations.json": "更新合并的 <asset>_animations.json",
+  "Mark as looping in animations.json": "在 animations.json 中标记为循环",
+  "Individual PNGs": "单张 PNG",
+  "Sprite Sheet": "精灵图集",
+  "Atlas JSON": "Atlas JSON",
+  "💾 Export Sheet + JSON": "💾 导出图集 + JSON",
+  "⇄ Export Mirrored Copy": "⇄ 导出镜像副本",
+  "🔄 Sync Downstream Wires": "🔄 同步下游连线",
+  "🔄 Refresh": "🔄 刷新",
+  "🗑 Clear All History": "🗑 清空历史",
+  "Recent Generations": "最近生成",
+  "Load": "加载",
+  "Ready.": "就绪。",
+  "▶ Generate": "▶ 生成",
+  "💾 Export": "💾 导出",
+  "Words (walk_forward_right)": "文字式（walk_forward_right）",
+  "Compass (walk_se)": "方位式（walk_se）",
+  "none": "无",
+  "Reloaded presets.json.": "已重新加载 presets.json。",
+  "Re-matting cached frames...": "正在重新抠像缓存帧...",
+  "Exporting mirrored copy...": "正在导出镜像副本...",
+  "Exporting...": "正在导出...",
+  "Loading history from disk...": "正在从磁盘加载历史记录...",
+  "No cached generations found on disk.": "磁盘上未找到缓存的生成记录。",
+  "Forward (S)": "向前（南）",
+  "Right (E)": "向右（东）",
+  "Backward (N)": "向后（北）",
+  "Left (W)": "向左（西）",
+  "Jump": "跳跃",
+  "Crouch": "蹲伏",
+  "Crawl": "爬行",
+  "Dash": "冲刺",
+  "Wall Cling": "贴墙",
+  "Soak": "淋雨",
+  "Sword Slash": "挥砍",
+  "Block Guard": "格挡",
+  "Hit Recoil": "受击后仰",
+  "Rising Slash": "上挑斩",
+  "Aerial Attack": "空中下劈",
+  "Sub Weapon": "副武器投掷",
+  "Grab Enemy": "擒拿",
+  "Defeat": "战败倒地",
+  "Explain Gesture": "讲解手势",
+  "Listen": "倾听",
+  "Call Out": "呼喊",
+  "Arms Crossed": "抱臂沉思",
+  "Hand to Chin": "扶颏思索",
+  "Pace Pause": "踱步停顿",
+  "Hero Stance": "英姿站姿",
+  "Kneel": "单膝跪姿",
+  "Look Back": "回眸",
+  "Pick Up": "拾取",
+  "Push Door": "推门",
+  "Beckon": "招手",
+  "Ring Bell": "摇铃",
+  "Forge": "锻造",
+  "Breathing": "呼吸待机",
+  "Adjust Outfit": "整理衣物",
+  "Look Around": "环顾",
+  "Face": "面部特写",
+  "Hands": "手部特写",
+  "Upper Body": "上半身特写",
+  "Stand Switch": "站立切换",
+  "Walk Switch": "行走切换",
+  "Quick Spin": "快速转圈",
+  "Tiptoe Lookout": "踮脚眺远",
+  "Stretch": "伸懒腰",
+  "Hands on Hips": "叉腰环视",
+  "Hair Adjust": "拨弄头发",
+  "Feet": "足部特写",
+  "Waist": "腰部特写",
+  "Hips": "臀部特写",
+  "Chest": "胸部特写",
+  "Back of Head": "后脑勺特写",
+  "Yawn": "打哈欠",
+  "Hand Back": "抬手看手背",
+  "Randomize Damage (reroll each run)": "随机破口（每次生成重掷）",
+  "Character Height": "角色身高",
+  "Character Build": "角色体型",
+  "Character Age": "角色年龄",
+  "Missionary": "传教士位",
+  "Doggy": "后入位",
+  "Cowgirl": "骑乘位",
+  "Reverse Cowgirl": "背向骑乘位",
+  "Standing": "站姿位",
+  "Spoon": "汤匙式",
+  "On Back": "仰躺式",
+  "On All Fours": "跪趴式",
+  "Straddling": "跨坐式",
+  "Reverse Straddle": "背向跨坐式",
+  "Side-Lying": "侧躺式",
+  "Seated": "坐姿",
+  "Hand Bobbing": "手部抽送",
+  "Hand Deep": "手部深掏",
+  "Hand Tip": "指尖绕弄",
+  "Swaying Stagger": "摇晃欲倒",
+  "Kneel Slump": "跪姿瘫软",
+  "Bend Over": "弯腰撑膝",
+  "Wall Slide": "沿墙滑落",
+  "Arched Shiver": "反弓轻颤",
+  "Slow Beckon": "勾指慢招",
+  "Open Arms": "张臂相邀",
+  "Hip Sway Invite": "扭腰相招",
+  "Hem Pull": "提衣半褪",
+  "Over-Shoulder": "回眸一盼",
+  "Pinned Wrists": "过顶锁腕",
+  "Throat Press": "锁喉压制",
+  "Wall Slam": "壁面强占",
+  "Hair Pull": "拽发后入",
+  "Spread Held": "分腿固定",
+  "Overpowered": "按倒制服",
+  "Bound Wrists": "缚腕拘束",
+  "Forced Riding": "强制骑乘",
+  "Standing Lift": "托举强占",
+  "Face-Down Pin": "俯卧压制",
+  "Ankles Held": "抬腿深占",
+  "Muffled Pin": "捂口压制",
+  "Head-Held": "按头深掏",
+  "Deep Throat": "深喉",
+  "Jaw Hold": "捏颌舌推",
+  "Hair Grip": "揪发强含",
+  "Gag Hold": "抠喉干呕",
+  "Nose Pinch": "捏鼻闷掏",
+  "Hand Sync": "手口同律",
+  "Tip Swirl": "绕尖打圈",
+  "Lick": "轻舔慢舐",
+  "Bobbing": "深含吞吐",
+  "Tilted Deep": "仰面深喉",
+  "Coil Embrace": "触手缠抱",
+  "Lift Rock": "托举摇动",
+  "Cradle Grind": "托承研磨",
+  "Coil Pin": "缠卷锁肢",
+  "Lift Hold": "悬举强占",
+  "Waist Lock": "腰锁强入",
+  "Ankle Spread": "抬踝深占",
+  "Head Enveloped": "缠头灌喉",
+  "Face Press": "压面深掏",
+  "Tentacle Take": "含触深吞",
+  "Coil Lick": "舔卷品尝",
+  "Twin Swirl": "双触绕舔",
+  "Body Press": "贴体挤压",
+  "Warm Envelop": "温热裹抱",
+  "Gel Cradle": "胶承研磨",
+  "Full Envelop": "全身吞没",
+  "Face Envelop": "裹头强占",
+  "Suspend Lift": "悬胶托举",
+  "Squeeze Hold": "胶束紧缚",
+  "Head Swallowed": "吞头灌喉",
+  "Gel Kiss": "胶吻轻舔",
+  "Tail Pin": "尾缚锁肢",
+  "Deep Take": "深含到底",
+  "Slow Bob": "缓速吞吐",
+  "Tip Work": "绕尖舔弄",
+  "Composed Idle": "平静待机",
+  "Steady Gaze": "沉稳凝视",
+  "Blush Fidget": "脸红局促",
+  "Dazed Glance": "慌乱四顾",
+  "Entranced Sway": "恍惚摇曳",
+  "Hollow Stare": "失神直勾",
+  "Stance": "架势",
+  "Swirl Turn": "斗篷回转",
+  "Wary Glance": "警戒回望",
+  "Coil Restraint": "触手束缚",
+  "Gel Envelope": "凝胶包裹",
+  "Pin Hold": "压制固定",
+  "Grab Hold": "抓住固定",
+  "Collapse Restraint": "瘫软束缚",
+  "Collapse Envelope": "瘫软包裹",
+  "Collapse Pin": "瘫软压制",
+  "Sacchan Grab": "魅魔奇袭",
+  "Grab Lift": "奇袭抱起",
+  "Gel Feed": "凝胶喂食",
+  "Hand Feed": "手中喂食",
+  "Frozen Coil": "时停触手",
+  "Frozen Pin": "时停压制",
+  "Frozen Grab": "时停抓住",
+  "Coil Grab to Restraint": "束缚连携",
+  "Grab to Pin": "压制连携",
+  "Grab to Slam": "壁咚连携",
+  "Charm Ignition": "魅惑点燃",
+  "Capture Bloom": "捕获绽放",
+  "Normal": "衣服正常",
+  "Torn L1": "破衣一级",
+  "Torn L2": "破衣二级",
+  "Torn L3": "破衣三级",
+  "Switch": "状态切换",
+  "Intimacy": "亲密互动",
+  "Forced": "强制",
+  "Oral Forced": "强制口交",
+  "Oral Consensual": "主动口交",
+  "Charm": "魅了",
+  "Form": "形态",
+  "Mantle": "斗篷",
+  "Captured": "被捕获",
+  "Downed": "败北",
+  "Reverse": "反捕获",
+  "Feed": "喂食",
+  "TimeStop": "时停",
+  "Combo": "连携",
+  "Solo": "独自",
+  "Appeal": "诱惑循环",
+  "Walk": "行走",
+  "Locomotion": "移动",
+  "Think": "思考",
+  "Custom": "自定义",
+  "Normal→Torn L3": "正常→三级",
+  "Pose": "造型",
+  "Interact": "交互",
+  "Torn L1→Torn L3": "一级→三级",
+  "Talk": "讲话",
+  "Normal→Torn L2": "正常→二级",
+  "Torn L2→Torn L3": "二级→三级",
+  "Uncle": "大叔",
+  "Tentacle": "触手",
+  "Slime": "史莱姆",
+  "MonsterGirl": "魔物娘",
+  "Self-pleasure": "自慰",
+  "Weakness": "弱点",
+  "Invitation": "邀请",
+  "Calm": "平静",
+  "Flustered": "慌乱",
+  "Enthralled": "恍惚",
+  "Boy": "男孩形态",
+  "Girl": "女孩形态",
+  "Cloaked": "斗篷披上",
+  "Uncloaked": "斗篷脱下",
+  "Boy→Girl": "男孩→女孩",
+  "Girl→Boy": "女孩→男孩",
+  "Cloaked→Uncloaked": "披上→脱下",
+  "Uncloaked→Cloaked": "脱下→披上",
+  "Activation": "激活",
+  "Closeup": "身体特写",
+  "Normal→Torn L1": "正常→一级",
+  "Combat": "战斗",
+  "Torn L1→Torn L2": "一级→二级",
+  "Idle": "待机动作",
+  "Normal · Walk - Forward (S)": "衣服正常 · 行走 - 向前（南）",
+  "Normal · Walk - Right (E)": "衣服正常 · 行走 - 向右（东）",
+  "Normal · Walk - Backward (N)": "衣服正常 · 行走 - 向后（北）",
+  "Normal · Walk - Left (W)": "衣服正常 · 行走 - 向左（西）",
+  "Normal · Locomotion - Jump": "衣服正常 · 移动 - 跳跃",
+  "Normal · Locomotion - Crouch": "衣服正常 · 移动 - 蹲伏",
+  "Normal · Locomotion - Crawl": "衣服正常 · 移动 - 爬行",
+  "Normal · Locomotion - Dash": "衣服正常 · 移动 - 冲刺",
+  "Normal · Locomotion - Wall Cling": "衣服正常 · 移动 - 贴墙",
+  "Normal · Locomotion - Soak": "衣服正常 · 移动 - 淋雨",
+  "Normal · Combat - Sword Slash": "衣服正常 · 战斗 - 挥砍",
+  "Normal · Combat - Block Guard": "衣服正常 · 战斗 - 格挡",
+  "Normal · Combat - Hit Recoil": "衣服正常 · 战斗 - 受击后仰",
+  "Normal · Combat - Rising Slash": "衣服正常 · 战斗 - 上挑斩",
+  "Normal · Combat - Aerial Attack": "衣服正常 · 战斗 - 空中下劈",
+  "Normal · Combat - Sub Weapon": "衣服正常 · 战斗 - 副武器投掷",
+  "Normal · Combat - Grab Enemy": "衣服正常 · 战斗 - 擒拿",
+  "Normal · Combat - Defeat": "衣服正常 · 战斗 - 战败倒地",
+  "Normal · Talk - Explain Gesture": "衣服正常 · 讲话 - 讲解手势",
+  "Normal · Talk - Listen": "衣服正常 · 讲话 - 倾听",
+  "Normal · Talk - Call Out": "衣服正常 · 讲话 - 呼喊",
+  "Normal · Think - Arms Crossed": "衣服正常 · 思考 - 抱臂沉思",
+  "Normal · Think - Hand to Chin": "衣服正常 · 思考 - 扶颏思索",
+  "Normal · Think - Pace Pause": "衣服正常 · 思考 - 踱步停顿",
+  "Normal · Pose - Hero Stance": "衣服正常 · 造型 - 英姿站姿",
+  "Normal · Pose - Kneel": "衣服正常 · 造型 - 单膝跪姿",
+  "Normal · Pose - Look Back": "衣服正常 · 造型 - 回眸",
+  "Normal · Interact - Pick Up": "衣服正常 · 交互 - 拾取",
+  "Normal · Interact - Push Door": "衣服正常 · 交互 - 推门",
+  "Normal · Interact - Beckon": "衣服正常 · 交互 - 招手",
+  "Normal · Interact - Ring Bell": "衣服正常 · 交互 - 摇铃",
+  "Normal · Interact - Forge": "衣服正常 · 交互 - 锻造",
+  "Normal · Idle - Breathing": "衣服正常 · 待机动作 - 呼吸待机",
+  "Normal · Idle - Adjust Outfit": "衣服正常 · 待机动作 - 整理衣物",
+  "Normal · Idle - Look Around": "衣服正常 · 待机动作 - 环顾",
+  "Normal · Idle - Quick Spin": "衣服正常 · 待机动作 - 快速转圈",
+  "Normal · Idle - Tiptoe Lookout": "衣服正常 · 待机动作 - 踮脚眺远",
+  "Normal · Idle - Stretch": "衣服正常 · 待机动作 - 伸懒腰",
+  "Normal · Idle - Hands on Hips": "衣服正常 · 待机动作 - 叉腰环视",
+  "Normal · Idle - Hair Adjust": "衣服正常 · 待机动作 - 拨弄头发",
+  "Normal · Closeup - Face": "衣服正常 · 身体特写 - 面部特写",
+  "Normal · Closeup - Hands": "衣服正常 · 身体特写 - 手部特写",
+  "Normal · Closeup - Upper Body": "衣服正常 · 身体特写 - 上半身特写",
+  "Normal · Closeup - Feet": "衣服正常 · 身体特写 - 足部特写",
+  "Normal · Closeup - Waist": "衣服正常 · 身体特写 - 腰部特写",
+  "Normal · Closeup - Hips": "衣服正常 · 身体特写 - 臀部特写",
+  "Normal · Closeup - Chest": "衣服正常 · 身体特写 - 胸部特写",
+  "Normal · Closeup - Back of Head": "衣服正常 · 身体特写 - 后脑勺特写",
+  "Normal · Closeup - Yawn": "衣服正常 · 身体特写 - 打哈欠",
+  "Normal · Closeup - Hand Back": "衣服正常 · 身体特写 - 抬手看手背",
+  "Torn L1 · Walk - Forward (S)": "破衣一级 · 行走 - 向前（南）",
+  "Torn L1 · Walk - Right (E)": "破衣一级 · 行走 - 向右（东）",
+  "Torn L1 · Walk - Backward (N)": "破衣一级 · 行走 - 向后（北）",
+  "Torn L1 · Walk - Left (W)": "破衣一级 · 行走 - 向左（西）",
+  "Torn L1 · Locomotion - Jump": "破衣一级 · 移动 - 跳跃",
+  "Torn L1 · Locomotion - Crouch": "破衣一级 · 移动 - 蹲伏",
+  "Torn L1 · Locomotion - Crawl": "破衣一级 · 移动 - 爬行",
+  "Torn L1 · Locomotion - Dash": "破衣一级 · 移动 - 冲刺",
+  "Torn L1 · Locomotion - Wall Cling": "破衣一级 · 移动 - 贴墙",
+  "Torn L1 · Locomotion - Soak": "破衣一级 · 移动 - 淋雨",
+  "Torn L1 · Combat - Sword Slash": "破衣一级 · 战斗 - 挥砍",
+  "Torn L1 · Combat - Block Guard": "破衣一级 · 战斗 - 格挡",
+  "Torn L1 · Combat - Hit Recoil": "破衣一级 · 战斗 - 受击后仰",
+  "Torn L1 · Combat - Rising Slash": "破衣一级 · 战斗 - 上挑斩",
+  "Torn L1 · Combat - Aerial Attack": "破衣一级 · 战斗 - 空中下劈",
+  "Torn L1 · Combat - Sub Weapon": "破衣一级 · 战斗 - 副武器投掷",
+  "Torn L1 · Combat - Grab Enemy": "破衣一级 · 战斗 - 擒拿",
+  "Torn L1 · Combat - Defeat": "破衣一级 · 战斗 - 战败倒地",
+  "Torn L1 · Talk - Explain Gesture": "破衣一级 · 讲话 - 讲解手势",
+  "Torn L1 · Talk - Listen": "破衣一级 · 讲话 - 倾听",
+  "Torn L1 · Talk - Call Out": "破衣一级 · 讲话 - 呼喊",
+  "Torn L1 · Think - Arms Crossed": "破衣一级 · 思考 - 抱臂沉思",
+  "Torn L1 · Think - Hand to Chin": "破衣一级 · 思考 - 扶颏思索",
+  "Torn L1 · Think - Pace Pause": "破衣一级 · 思考 - 踱步停顿",
+  "Torn L1 · Pose - Hero Stance": "破衣一级 · 造型 - 英姿站姿",
+  "Torn L1 · Pose - Kneel": "破衣一级 · 造型 - 单膝跪姿",
+  "Torn L1 · Pose - Look Back": "破衣一级 · 造型 - 回眸",
+  "Torn L1 · Interact - Pick Up": "破衣一级 · 交互 - 拾取",
+  "Torn L1 · Interact - Push Door": "破衣一级 · 交互 - 推门",
+  "Torn L1 · Interact - Beckon": "破衣一级 · 交互 - 招手",
+  "Torn L1 · Interact - Ring Bell": "破衣一级 · 交互 - 摇铃",
+  "Torn L1 · Interact - Forge": "破衣一级 · 交互 - 锻造",
+  "Torn L1 · Idle - Breathing": "破衣一级 · 待机动作 - 呼吸待机",
+  "Torn L1 · Idle - Adjust Outfit": "破衣一级 · 待机动作 - 整理衣物",
+  "Torn L1 · Idle - Look Around": "破衣一级 · 待机动作 - 环顾",
+  "Torn L1 · Idle - Quick Spin": "破衣一级 · 待机动作 - 快速转圈",
+  "Torn L1 · Idle - Tiptoe Lookout": "破衣一级 · 待机动作 - 踮脚眺远",
+  "Torn L1 · Idle - Stretch": "破衣一级 · 待机动作 - 伸懒腰",
+  "Torn L1 · Idle - Hands on Hips": "破衣一级 · 待机动作 - 叉腰环视",
+  "Torn L1 · Idle - Hair Adjust": "破衣一级 · 待机动作 - 拨弄头发",
+  "Torn L1 · Closeup - Face": "破衣一级 · 身体特写 - 面部特写",
+  "Torn L1 · Closeup - Hands": "破衣一级 · 身体特写 - 手部特写",
+  "Torn L1 · Closeup - Upper Body": "破衣一级 · 身体特写 - 上半身特写",
+  "Torn L1 · Closeup - Feet": "破衣一级 · 身体特写 - 足部特写",
+  "Torn L1 · Closeup - Waist": "破衣一级 · 身体特写 - 腰部特写",
+  "Torn L1 · Closeup - Hips": "破衣一级 · 身体特写 - 臀部特写",
+  "Torn L1 · Closeup - Chest": "破衣一级 · 身体特写 - 胸部特写",
+  "Torn L1 · Closeup - Back of Head": "破衣一级 · 身体特写 - 后脑勺特写",
+  "Torn L1 · Closeup - Yawn": "破衣一级 · 身体特写 - 打哈欠",
+  "Torn L1 · Closeup - Hand Back": "破衣一级 · 身体特写 - 抬手看手背",
+  "Torn L2 · Walk - Forward (S)": "破衣二级 · 行走 - 向前（南）",
+  "Torn L2 · Walk - Right (E)": "破衣二级 · 行走 - 向右（东）",
+  "Torn L2 · Walk - Backward (N)": "破衣二级 · 行走 - 向后（北）",
+  "Torn L2 · Walk - Left (W)": "破衣二级 · 行走 - 向左（西）",
+  "Torn L2 · Locomotion - Jump": "破衣二级 · 移动 - 跳跃",
+  "Torn L2 · Locomotion - Crouch": "破衣二级 · 移动 - 蹲伏",
+  "Torn L2 · Locomotion - Crawl": "破衣二级 · 移动 - 爬行",
+  "Torn L2 · Locomotion - Dash": "破衣二级 · 移动 - 冲刺",
+  "Torn L2 · Locomotion - Wall Cling": "破衣二级 · 移动 - 贴墙",
+  "Torn L2 · Locomotion - Soak": "破衣二级 · 移动 - 淋雨",
+  "Torn L2 · Combat - Sword Slash": "破衣二级 · 战斗 - 挥砍",
+  "Torn L2 · Combat - Block Guard": "破衣二级 · 战斗 - 格挡",
+  "Torn L2 · Combat - Hit Recoil": "破衣二级 · 战斗 - 受击后仰",
+  "Torn L2 · Combat - Rising Slash": "破衣二级 · 战斗 - 上挑斩",
+  "Torn L2 · Combat - Aerial Attack": "破衣二级 · 战斗 - 空中下劈",
+  "Torn L2 · Combat - Sub Weapon": "破衣二级 · 战斗 - 副武器投掷",
+  "Torn L2 · Combat - Grab Enemy": "破衣二级 · 战斗 - 擒拿",
+  "Torn L2 · Combat - Defeat": "破衣二级 · 战斗 - 战败倒地",
+  "Torn L2 · Talk - Explain Gesture": "破衣二级 · 讲话 - 讲解手势",
+  "Torn L2 · Talk - Listen": "破衣二级 · 讲话 - 倾听",
+  "Torn L2 · Talk - Call Out": "破衣二级 · 讲话 - 呼喊",
+  "Torn L2 · Think - Arms Crossed": "破衣二级 · 思考 - 抱臂沉思",
+  "Torn L2 · Think - Hand to Chin": "破衣二级 · 思考 - 扶颏思索",
+  "Torn L2 · Think - Pace Pause": "破衣二级 · 思考 - 踱步停顿",
+  "Torn L2 · Pose - Hero Stance": "破衣二级 · 造型 - 英姿站姿",
+  "Torn L2 · Pose - Kneel": "破衣二级 · 造型 - 单膝跪姿",
+  "Torn L2 · Pose - Look Back": "破衣二级 · 造型 - 回眸",
+  "Torn L2 · Interact - Pick Up": "破衣二级 · 交互 - 拾取",
+  "Torn L2 · Interact - Push Door": "破衣二级 · 交互 - 推门",
+  "Torn L2 · Interact - Beckon": "破衣二级 · 交互 - 招手",
+  "Torn L2 · Interact - Ring Bell": "破衣二级 · 交互 - 摇铃",
+  "Torn L2 · Interact - Forge": "破衣二级 · 交互 - 锻造",
+  "Torn L2 · Idle - Breathing": "破衣二级 · 待机动作 - 呼吸待机",
+  "Torn L2 · Idle - Adjust Outfit": "破衣二级 · 待机动作 - 整理衣物",
+  "Torn L2 · Idle - Look Around": "破衣二级 · 待机动作 - 环顾",
+  "Torn L2 · Idle - Quick Spin": "破衣二级 · 待机动作 - 快速转圈",
+  "Torn L2 · Idle - Tiptoe Lookout": "破衣二级 · 待机动作 - 踮脚眺远",
+  "Torn L2 · Idle - Stretch": "破衣二级 · 待机动作 - 伸懒腰",
+  "Torn L2 · Idle - Hands on Hips": "破衣二级 · 待机动作 - 叉腰环视",
+  "Torn L2 · Idle - Hair Adjust": "破衣二级 · 待机动作 - 拨弄头发",
+  "Torn L2 · Closeup - Face": "破衣二级 · 身体特写 - 面部特写",
+  "Torn L2 · Closeup - Hands": "破衣二级 · 身体特写 - 手部特写",
+  "Torn L2 · Closeup - Upper Body": "破衣二级 · 身体特写 - 上半身特写",
+  "Torn L2 · Closeup - Feet": "破衣二级 · 身体特写 - 足部特写",
+  "Torn L2 · Closeup - Waist": "破衣二级 · 身体特写 - 腰部特写",
+  "Torn L2 · Closeup - Hips": "破衣二级 · 身体特写 - 臀部特写",
+  "Torn L2 · Closeup - Chest": "破衣二级 · 身体特写 - 胸部特写",
+  "Torn L2 · Closeup - Back of Head": "破衣二级 · 身体特写 - 后脑勺特写",
+  "Torn L2 · Closeup - Yawn": "破衣二级 · 身体特写 - 打哈欠",
+  "Torn L2 · Closeup - Hand Back": "破衣二级 · 身体特写 - 抬手看手背",
+  "Torn L3 · Walk - Forward (S)": "破衣三级 · 行走 - 向前（南）",
+  "Torn L3 · Walk - Right (E)": "破衣三级 · 行走 - 向右（东）",
+  "Torn L3 · Walk - Backward (N)": "破衣三级 · 行走 - 向后（北）",
+  "Torn L3 · Walk - Left (W)": "破衣三级 · 行走 - 向左（西）",
+  "Torn L3 · Locomotion - Jump": "破衣三级 · 移动 - 跳跃",
+  "Torn L3 · Locomotion - Crouch": "破衣三级 · 移动 - 蹲伏",
+  "Torn L3 · Locomotion - Crawl": "破衣三级 · 移动 - 爬行",
+  "Torn L3 · Locomotion - Dash": "破衣三级 · 移动 - 冲刺",
+  "Torn L3 · Locomotion - Wall Cling": "破衣三级 · 移动 - 贴墙",
+  "Torn L3 · Locomotion - Soak": "破衣三级 · 移动 - 淋雨",
+  "Torn L3 · Combat - Sword Slash": "破衣三级 · 战斗 - 挥砍",
+  "Torn L3 · Combat - Block Guard": "破衣三级 · 战斗 - 格挡",
+  "Torn L3 · Combat - Hit Recoil": "破衣三级 · 战斗 - 受击后仰",
+  "Torn L3 · Combat - Rising Slash": "破衣三级 · 战斗 - 上挑斩",
+  "Torn L3 · Combat - Aerial Attack": "破衣三级 · 战斗 - 空中下劈",
+  "Torn L3 · Combat - Sub Weapon": "破衣三级 · 战斗 - 副武器投掷",
+  "Torn L3 · Combat - Grab Enemy": "破衣三级 · 战斗 - 擒拿",
+  "Torn L3 · Combat - Defeat": "破衣三级 · 战斗 - 战败倒地",
+  "Torn L3 · Talk - Explain Gesture": "破衣三级 · 讲话 - 讲解手势",
+  "Torn L3 · Talk - Listen": "破衣三级 · 讲话 - 倾听",
+  "Torn L3 · Talk - Call Out": "破衣三级 · 讲话 - 呼喊",
+  "Torn L3 · Think - Arms Crossed": "破衣三级 · 思考 - 抱臂沉思",
+  "Torn L3 · Think - Hand to Chin": "破衣三级 · 思考 - 扶颏思索",
+  "Torn L3 · Think - Pace Pause": "破衣三级 · 思考 - 踱步停顿",
+  "Torn L3 · Pose - Hero Stance": "破衣三级 · 造型 - 英姿站姿",
+  "Torn L3 · Pose - Kneel": "破衣三级 · 造型 - 单膝跪姿",
+  "Torn L3 · Pose - Look Back": "破衣三级 · 造型 - 回眸",
+  "Torn L3 · Interact - Pick Up": "破衣三级 · 交互 - 拾取",
+  "Torn L3 · Interact - Push Door": "破衣三级 · 交互 - 推门",
+  "Torn L3 · Interact - Beckon": "破衣三级 · 交互 - 招手",
+  "Torn L3 · Interact - Ring Bell": "破衣三级 · 交互 - 摇铃",
+  "Torn L3 · Interact - Forge": "破衣三级 · 交互 - 锻造",
+  "Torn L3 · Idle - Breathing": "破衣三级 · 待机动作 - 呼吸待机",
+  "Torn L3 · Idle - Adjust Outfit": "破衣三级 · 待机动作 - 整理衣物",
+  "Torn L3 · Idle - Look Around": "破衣三级 · 待机动作 - 环顾",
+  "Torn L3 · Idle - Quick Spin": "破衣三级 · 待机动作 - 快速转圈",
+  "Torn L3 · Idle - Tiptoe Lookout": "破衣三级 · 待机动作 - 踮脚眺远",
+  "Torn L3 · Idle - Stretch": "破衣三级 · 待机动作 - 伸懒腰",
+  "Torn L3 · Idle - Hands on Hips": "破衣三级 · 待机动作 - 叉腰环视",
+  "Torn L3 · Idle - Hair Adjust": "破衣三级 · 待机动作 - 拨弄头发",
+  "Torn L3 · Closeup - Face": "破衣三级 · 身体特写 - 面部特写",
+  "Torn L3 · Closeup - Hands": "破衣三级 · 身体特写 - 手部特写",
+  "Torn L3 · Closeup - Upper Body": "破衣三级 · 身体特写 - 上半身特写",
+  "Torn L3 · Closeup - Feet": "破衣三级 · 身体特写 - 足部特写",
+  "Torn L3 · Closeup - Waist": "破衣三级 · 身体特写 - 腰部特写",
+  "Torn L3 · Closeup - Hips": "破衣三级 · 身体特写 - 臀部特写",
+  "Torn L3 · Closeup - Chest": "破衣三级 · 身体特写 - 胸部特写",
+  "Torn L3 · Closeup - Back of Head": "破衣三级 · 身体特写 - 后脑勺特写",
+  "Torn L3 · Closeup - Yawn": "破衣三级 · 身体特写 - 打哈欠",
+  "Torn L3 · Closeup - Hand Back": "破衣三级 · 身体特写 - 抬手看手背",
+  "Switch · Normal→Torn L1 - Stand Switch": "状态切换 · 正常→一级 - 站立切换",
+  "Switch · Normal→Torn L1 - Walk Switch": "状态切换 · 正常→一级 - 行走切换",
+  "Switch · Normal→Torn L2 - Stand Switch": "状态切换 · 正常→二级 - 站立切换",
+  "Switch · Normal→Torn L2 - Walk Switch": "状态切换 · 正常→二级 - 行走切换",
+  "Switch · Normal→Torn L3 - Stand Switch": "状态切换 · 正常→三级 - 站立切换",
+  "Switch · Normal→Torn L3 - Walk Switch": "状态切换 · 正常→三级 - 行走切换",
+  "Switch · Torn L1→Torn L2 - Stand Switch": "状态切换 · 一级→二级 - 站立切换",
+  "Switch · Torn L1→Torn L2 - Walk Switch": "状态切换 · 一级→二级 - 行走切换",
+  "Switch · Torn L2→Torn L3 - Stand Switch": "状态切换 · 二级→三级 - 站立切换",
+  "Switch · Torn L2→Torn L3 - Walk Switch": "状态切换 · 二级→三级 - 行走切换",
+  "Switch · Torn L1→Torn L3 - Stand Switch": "状态切换 · 一级→三级 - 站立切换",
+  "Switch · Torn L1→Torn L3 - Walk Switch": "状态切换 · 一级→三级 - 行走切换",
+  "Intimacy · Uncle - Missionary": "亲密互动 · 大叔 - 传教士位",
+  "Intimacy · Uncle - Doggy": "亲密互动 · 大叔 - 后入位",
+  "Intimacy · Uncle - Cowgirl": "亲密互动 · 大叔 - 骑乘位",
+  "Intimacy · Uncle - Reverse Cowgirl": "亲密互动 · 大叔 - 背向骑乘位",
+  "Intimacy · Uncle - Standing": "亲密互动 · 大叔 - 站姿位",
+  "Intimacy · Uncle - Spoon": "亲密互动 · 大叔 - 汤匙式",
+  "Forced · Uncle - Pinned Wrists": "强制 · 大叔 - 过顶锁腕",
+  "Forced · Uncle - Throat Press": "强制 · 大叔 - 锁喉压制",
+  "Forced · Uncle - Wall Slam": "强制 · 大叔 - 壁面强占",
+  "Forced · Uncle - Hair Pull": "强制 · 大叔 - 拽发后入",
+  "Forced · Uncle - Spread Held": "强制 · 大叔 - 分腿固定",
+  "Forced · Uncle - Overpowered": "强制 · 大叔 - 按倒制服",
+  "Forced · Uncle - Bound Wrists": "强制 · 大叔 - 缚腕拘束",
+  "Forced · Uncle - Forced Riding": "强制 · 大叔 - 强制骑乘",
+  "Forced · Uncle - Standing Lift": "强制 · 大叔 - 托举强占",
+  "Forced · Uncle - Face-Down Pin": "强制 · 大叔 - 俯卧压制",
+  "Forced · Uncle - Ankles Held": "强制 · 大叔 - 抬腿深占",
+  "Forced · Uncle - Muffled Pin": "强制 · 大叔 - 捂口压制",
+  "Oral Forced · Uncle - Head-Held": "强制口交 · 大叔 - 按头深掏",
+  "Oral Forced · Uncle - Deep Throat": "强制口交 · 大叔 - 捣喉到底",
+  "Oral Forced · Uncle - Jaw Hold": "强制口交 · 大叔 - 捏颌舌推",
+  "Oral Forced · Uncle - Hair Grip": "强制口交 · 大叔 - 揪发强含",
+  "Oral Forced · Uncle - Gag Hold": "强制口交 · 大叔 - 抠喉干呕",
+  "Oral Forced · Uncle - Nose Pinch": "强制口交 · 大叔 - 捏鼻闷掏",
+  "Oral Consensual · Uncle - Lick": "主动口交 · 大叔 - 轻舔慢舐",
+  "Oral Consensual · Uncle - Bobbing": "主动口交 · 大叔 - 深含吞吐",
+  "Oral Consensual · Uncle - Deep Throat": "主动口交 · 大叔 - 深喉研磨",
+  "Oral Consensual · Uncle - Hand Sync": "主动口交 · 大叔 - 手口同律",
+  "Oral Consensual · Uncle - Tip Swirl": "主动口交 · 大叔 - 绕尖打圈",
+  "Oral Consensual · Uncle - Tilted Deep": "主动口交 · 大叔 - 仰面深喉",
+  "Intimacy · Tentacle - Coil Embrace": "亲密互动 · 触手 - 触手缠抱",
+  "Intimacy · Tentacle - Lift Rock": "亲密互动 · 触手 - 托举摇动",
+  "Intimacy · Tentacle - Cradle Grind": "亲密互动 · 触手 - 托承研磨",
+  "Forced · Tentacle - Coil Pin": "强制 · 触手 - 缠卷锁肢",
+  "Forced · Tentacle - Lift Hold": "强制 · 触手 - 悬举强占",
+  "Forced · Tentacle - Waist Lock": "强制 · 触手 - 腰锁强入",
+  "Forced · Tentacle - Ankle Spread": "强制 · 触手 - 抬踝深占",
+  "Oral Forced · Tentacle - Head Enveloped": "强制口交 · 触手 - 缠头灌喉",
+  "Oral Forced · Tentacle - Face Press": "强制口交 · 触手 - 压面深掏",
+  "Oral Consensual · Tentacle - Tentacle Take": "主动口交 · 触手 - 含触深吞",
+  "Oral Consensual · Tentacle - Coil Lick": "主动口交 · 触手 - 舔卷品尝",
+  "Oral Consensual · Tentacle - Twin Swirl": "主动口交 · 触手 - 双触绕舔",
+  "Intimacy · Slime - Body Press": "亲密互动 · 史莱姆 - 贴体挤压",
+  "Intimacy · Slime - Warm Envelop": "亲密互动 · 史莱姆 - 温热裹抱",
+  "Intimacy · Slime - Gel Cradle": "亲密互动 · 史莱姆 - 胶承研磨",
+  "Forced · Slime - Full Envelop": "强制 · 史莱姆 - 全身吞没",
+  "Forced · Slime - Face Envelop": "强制 · 史莱姆 - 裹头强占",
+  "Forced · Slime - Suspend Lift": "强制 · 史莱姆 - 悬胶托举",
+  "Forced · Slime - Squeeze Hold": "强制 · 史莱姆 - 胶束紧缚",
+  "Oral Forced · Slime - Head Swallowed": "强制口交 · 史莱姆 - 吞头灌喉",
+  "Oral Consensual · Slime - Gel Kiss": "主动口交 · 史莱姆 - 胶吻轻舔",
+  "Intimacy · MonsterGirl - Missionary": "亲密互动 · 魔物娘 - 传教士位",
+  "Intimacy · MonsterGirl - Doggy": "亲密互动 · 魔物娘 - 后入位",
+  "Intimacy · MonsterGirl - Cowgirl": "亲密互动 · 魔物娘 - 骑乘位",
+  "Intimacy · MonsterGirl - Standing": "亲密互动 · 魔物娘 - 站姿位",
+  "Forced · MonsterGirl - Wall Slam": "强制 · 魔物娘 - 壁面强占",
+  "Forced · MonsterGirl - Tail Pin": "强制 · 魔物娘 - 尾缚锁肢",
+  "Forced · MonsterGirl - Face-Down Pin": "强制 · 魔物娘 - 俯卧压制",
+  "Oral Forced · MonsterGirl - Head-Held": "强制口交 · 魔物娘 - 按头深掏",
+  "Oral Forced · MonsterGirl - Jaw Hold": "强制口交 · 魔物娘 - 捏颌舌推",
+  "Oral Consensual · MonsterGirl - Deep Take": "主动口交 · 魔物娘 - 深含到底",
+  "Oral Consensual · MonsterGirl - Slow Bob": "主动口交 · 魔物娘 - 缓速吞吐",
+  "Oral Consensual · MonsterGirl - Tip Work": "主动口交 · 魔物娘 - 绕尖舔弄",
+  "Charm · Calm - Composed Idle": "魅了 · 平静 - 平静待机",
+  "Charm · Calm - Steady Gaze": "魅了 · 平静 - 沉稳凝视",
+  "Charm · Flustered - Blush Fidget": "魅了 · 慌乱 - 脸红局促",
+  "Charm · Flustered - Dazed Glance": "魅了 · 慌乱 - 慌乱四顾",
+  "Charm · Enthralled - Entranced Sway": "魅了 · 恍惚 - 恍惚摇曳",
+  "Charm · Enthralled - Hollow Stare": "魅了 · 恍惚 - 失神直勾",
+  "Form · Boy - Idle": "形态 · 男孩形态 - 待机动作",
+  "Form · Boy - Stance": "形态 · 男孩形态 - 架势",
+  "Form · Girl - Idle": "形态 · 女孩形态 - 待机动作",
+  "Form · Girl - Stance": "形态 · 女孩形态 - 架势",
+  "Mantle · Cloaked - Idle": "斗篷 · 斗篷披上 - 待机动作",
+  "Mantle · Cloaked - Swirl Turn": "斗篷 · 斗篷披上 - 斗篷回转",
+  "Mantle · Uncloaked - Idle": "斗篷 · 斗篷脱下 - 待机动作",
+  "Mantle · Uncloaked - Wary Glance": "斗篷 · 斗篷脱下 - 警戒回望",
+  "Switch · Boy→Girl - Stand Switch": "状态切换 · 男孩→女孩 - 站立切换",
+  "Switch · Boy→Girl - Walk Switch": "状态切换 · 男孩→女孩 - 行走切换",
+  "Switch · Girl→Boy - Stand Switch": "状态切换 · 女孩→男孩 - 站立切换",
+  "Switch · Girl→Boy - Walk Switch": "状态切换 · 女孩→男孩 - 行走切换",
+  "Switch · Cloaked→Uncloaked - Stand Switch": "状态切换 · 披上→脱下 - 站立切换",
+  "Switch · Uncloaked→Cloaked - Stand Switch": "状态切换 · 脱下→披上 - 站立切换",
+  "Captured · Tentacle - Coil Restraint": "被捕获 · 触手 - 触手束缚",
+  "Captured · Slime - Gel Envelope": "被捕获 · 史莱姆 - 凝胶包裹",
+  "Captured · MonsterGirl - Pin Hold": "被捕获 · 魔物娘 - 压制固定",
+  "Captured · Uncle - Grab Hold": "被捕获 · 大叔 - 抓住固定",
+  "Charm · Activation - Charm Ignition": "魅了 · 激活 - 魅惑点燃",
+  "Charm · Activation - Capture Bloom": "魅了 · 激活 - 捕获绽放",
+  "Downed · Tentacle - Collapse Restraint": "败北 · 触手 - 瘫软束缚",
+  "Downed · Slime - Collapse Envelope": "败北 · 史莱姆 - 瘫软包裹",
+  "Downed · MonsterGirl - Collapse Pin": "败北 · 魔物娘 - 瘫软压制",
+  "Reverse · MonsterGirl - Sacchan Grab": "反捕获 · 魔物娘 - 魅魔奇袭",
+  "Reverse · MonsterGirl - Grab Lift": "反捕获 · 魔物娘 - 奇袭抱起",
+  "Feed · Slime - Gel Feed": "喂食 · 史莱姆 - 凝胶喂食",
+  "Feed · MonsterGirl - Hand Feed": "喂食 · 魔物娘 - 手中喂食",
+  "TimeStop · Tentacle - Frozen Coil": "时停 · 触手 - 时停触手",
+  "TimeStop · MonsterGirl - Frozen Pin": "时停 · 魔物娘 - 时停压制",
+  "TimeStop · Uncle - Frozen Grab": "时停 · 大叔 - 时停抓住",
+  "Combo · Tentacle - Coil Grab to Restraint": "连携 · 触手 - 束缚连携",
+  "Combo · MonsterGirl - Grab to Pin": "连携 · 魔物娘 - 压制连携",
+  "Combo · Uncle - Grab to Slam": "连携 · 大叔 - 壁咚连携",
+  "Solo · Self-pleasure - On Back": "独自 · 自慰 - 仰躺式",
+  "Solo · Self-pleasure - On All Fours": "独自 · 自慰 - 跪趴式",
+  "Solo · Self-pleasure - Straddling": "独自 · 自慰 - 跨坐式",
+  "Solo · Self-pleasure - Reverse Straddle": "独自 · 自慰 - 背向跨坐式",
+  "Solo · Self-pleasure - Standing": "独自 · 自慰 - 站姿位",
+  "Solo · Self-pleasure - Side-Lying": "独自 · 自慰 - 侧躺式",
+  "Solo · Self-pleasure - Seated": "独自 · 自慰 - 坐姿",
+  "Solo · Self-pleasure - Hand Bobbing": "独自 · 自慰 - 手部抽送",
+  "Solo · Self-pleasure - Hand Deep": "独自 · 自慰 - 手部深掏",
+  "Solo · Self-pleasure - Hand Tip": "独自 · 自慰 - 指尖绕弄",
+  "Appeal · Weakness - Swaying Stagger": "诱惑循环 · 弱点 - 摇晃欲倒",
+  "Appeal · Weakness - Kneel Slump": "诱惑循环 · 弱点 - 跪姿瘫软",
+  "Appeal · Weakness - Bend Over": "诱惑循环 · 弱点 - 弯腰撑膝",
+  "Appeal · Weakness - Wall Slide": "诱惑循环 · 弱点 - 沿墙滑落",
+  "Appeal · Weakness - Arched Shiver": "诱惑循环 · 弱点 - 反弓轻颤",
+  "Appeal · Invitation - Slow Beckon": "诱惑循环 · 邀请 - 勾指慢招",
+  "Appeal · Invitation - Open Arms": "诱惑循环 · 邀请 - 张臂相邀",
+  "Appeal · Invitation - Hip Sway Invite": "诱惑循环 · 邀请 - 扭腰相招",
+  "Appeal · Invitation - Hem Pull": "诱惑循环 · 邀请 - 提衣半褪",
+  "Appeal · Invitation - Over-Shoulder": "诱惑循环 · 邀请 - 回眸一盼",
+  "Camera Injection": "镜头注入",
+  "Eye-Level": "平视",
+  "Low-Angle": "仰视",
+  "High-Angle": "俯视",
+  "Custom (Use Prompt Box)": "自定义（使用提示词框）",
+  "Framing Injection": "构图注入",
+  "Auto (current)": "自动（沿用当前）",
+  "Side Two-Shot": "侧面双人",
+  "Back-Hold": "背后环抱",
+  "Front Two-Shot": "正面双人",
+  "Shot Size Injection": "景别注入",
+  "Full-Body": "全身",
+  "Medium": "中景",
+  "Close-Up": "特写",
+  "Lower-Body": "下半身",
+};
+const h3aT = (s) => (typeof s === "string" && Object.prototype.hasOwnProperty.call(H3A_I18N, s))
+    ? H3A_I18N[s] : s;
+
+const H3A_BUILD_MAP = {
+    "平胸": "flat-chested", "贫乳": "flat-chested", "扁平": "flat-chested",
+    "普通": "average build", "适中": "average build",
+    "纤细": "slender", "瘦": "slender", "清瘦": "slender",
+    "丰满": "full-busted", "饱满": "full-busted",
+};
+const h3aBodyDesc = (height, build, age) => {
+    height = (height || "").trim();
+    build = (build || "").trim();
+    age = (age || "").trim();
+    if (!build && !height && !age) return "";
+    const segs = [];
+    const am = age.match(/\d+/);
+    if (am) segs.push(`${am[0]} years old`);
+    else segs.push("an adult");
+    if (build) segs.push(H3A_BUILD_MAP[build] || build);
+    const m = height.match(/\d+/);
+    if (m) segs.push(`about ${m[0]} cm tall`);
+    return " <Subject 1> is " + segs.join(", ") + ".";
+};
+
 function injectStyles() {
     if (document.getElementById("h3anim-one-styles")) return;
     const style = document.createElement("style");
@@ -144,6 +862,10 @@ app.registerExtension({
             action_tag: saved.action_tag || "walk_right",
             name_style: saved.name_style || "words",
             export_root: saved.export_root || "H3Anim",
+            loop_video: saved.loop_video || "on",
+            sheet_format: saved.sheet_format || "webp",
+            sheet_quality: Number(saved.sheet_quality ?? 80),
+            sheet_prefix: saved.sheet_prefix || "H3Anim/sheet",
             unet_name: saved.unet_name || "",
             clip_name: saved.clip_name || "",
             video_vae_name: saved.video_vae_name || "",
@@ -153,8 +875,13 @@ app.registerExtension({
             prompt_preset: saved.prompt_preset || "Walk - Right (E)",
             style_preset: saved.style_preset || "Realistic Pixel Art (Daggerfall 2.5D)",
             backdrop_preset: saved.backdrop_preset || "Neutral Gray (#808080)",
+            camera_preset: saved.camera_preset || "Eye-Level",
             loop_lock: saved.loop_lock !== false,
             hard_loop_fl2va: saved.hard_loop_fl2va !== false,
+            reroll_damage: saved.reroll_damage !== false,
+            char_height: saved.char_height || "",
+            char_build: saved.char_build || "",
+            char_age: saved.char_age || "",
             prompt: saved.prompt || "",
             width: Number(saved.width ?? 768),
             height: Number(saved.height ?? 768),
@@ -176,6 +903,7 @@ app.registerExtension({
             protect_interior: saved.protect_interior !== false,
             alpha_erode_px: Number(saved.alpha_erode_px ?? 0),
             sequence: Array.isArray(saved.sequence) ? saved.sequence : [],
+            batch_queue: Array.isArray(saved.batch_queue) ? saved.batch_queue : [],
             fps: Number(saved.fps ?? 12),
             seam_blend_frames: Number(saved.seam_blend_frames ?? 0),
             stabilize_mode: saved.stabilize_mode || "foot_baseline_center",
@@ -207,6 +935,7 @@ app.registerExtension({
             rafId: null,
             lastTick: 0,
             seamCanvas: document.createElement("canvas"),
+            batchItems: [],
         };
         studio.seamCanvas.width = 48;
         studio.seamCanvas.height = 48;
@@ -236,7 +965,7 @@ app.registerExtension({
         const el = (tag, cls, text) => {
             const e = document.createElement(tag);
             if (cls) e.className = cls;
-            if (text !== undefined) e.textContent = text;
+            if (text !== undefined) e.textContent = h3aT(text);
             return e;
         };
         const stopKeys = (inp) => {
@@ -319,16 +1048,45 @@ app.registerExtension({
         const updatePathPreview = () => {
             const a = (cfg.asset_name || "character").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "character";
             const act = (cfg.action_tag || "anim").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "anim";
-            if (expPathPreview) expPathPreview.textContent = `Output: ${cfg.export_root}/${a}/${a}_${act}_sheet.png`;
+            const animDef = OPTIONS_CACHE?.animations?.[cfg.prompt_preset] || {};
+            const slug = (t) => String(t || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+            const stSlug = slug(animDef.state);
+            const catSlug = slug(animDef.category);
+            const mid = (stSlug && catSlug && stSlug !== "custom") ? `${stSlug}/${catSlug}/` : "";
+            if (expPathPreview) expPathPreview.textContent = `输出：${cfg.export_root}/${a}/${mid}${a}_${act}_sheet.png`;
         };
         const selNameStyle = mkSelect([["words", "Words (walk_forward_right)"], ["compass", "Compass (walk_se)"]], cfg.name_style, (v) => {
             cfg.name_style = v;
             applyActionTagFromPreset(cfg.prompt_preset);
+            if (Array.isArray(cfg.batch_queue)) {
+                cfg.batch_queue.forEach((it) => {
+                    const animDef = OPTIONS_CACHE?.animations?.[it.preset] || {};
+                    const words = animDef.tag_words || "";
+                    const compass = animDef.tag_compass || "";
+                    const stored = String(it.action_tag || "");
+                    if (!stored || stored === words || stored === compass) {
+                        it.action_tag = v === "compass" ? (compass || words) : (words || compass);
+                    }
+                });
+                renderQueue();
+            }
+            updatePathPreview();
         });
         inpAsset.oninput = () => { cfg.asset_name = inpAsset.value; updatePathPreview(); syncConfig(); };
         inpAction.oninput = () => { cfg.action_tag = inpAction.value; updatePathPreview(); syncConfig(); };
         idBar.append(mkField("Asset Name", inpAsset), mkField("Action Tag", inpAction), mkField("Tag Format", selNameStyle));
         root.appendChild(idBar);
+
+        // Character build / height — folded into the <Subject 1> description
+        const bodyBar = el("div", "h3a-grid3");
+        const inpHeight = stopKeys(el("input", "h3a-inp")); inpHeight.value = cfg.char_height; inpHeight.placeholder = "165";
+        const inpBuild = stopKeys(el("input", "h3a-inp")); inpBuild.value = cfg.char_build; inpBuild.placeholder = "平胸 / flat-chested";
+        const inpAge = stopKeys(el("input", "h3a-inp")); inpAge.value = cfg.char_age; inpAge.placeholder = "25";
+        inpHeight.oninput = () => { cfg.char_height = inpHeight.value; compilePromptFromUI(); };
+        inpBuild.oninput = () => { cfg.char_build = inpBuild.value; compilePromptFromUI(); };
+        inpAge.oninput = () => { cfg.char_age = inpAge.value; compilePromptFromUI(); };
+        bodyBar.append(mkField("Character Height", inpHeight), mkField("Character Build", inpBuild), mkField("Character Age", inpAge));
+        root.appendChild(bodyBar);
 
         const applyActionTagFromPreset = (animName) => {
             const anim = OPTIONS_CACHE?.animations?.[animName];
@@ -341,19 +1099,60 @@ app.registerExtension({
             }
         };
 
+        // Single source of truth: every injectable axis comes from OPTIONS_CACHE.injections.
+        // Adding an axis is a presets.json change; these helpers never name an axis.
+        const selectionsFromCfg = (injections) => {
+            const sel = {};
+            (injections || []).forEach((spec) => {
+                sel[spec.key] = cfg[spec.config_key || (spec.key + "_preset")] || spec.default;
+            });
+            return sel;
+        };
+        const resolveInjections = (injections, cache, selections) => {
+            const out = {};
+            (injections || []).forEach((spec) => {
+                const src = cache[spec.source] || {};
+                const choice = selections[spec.key];
+                if (spec.fields) {
+                    const obj = src[choice] || (spec.fallback_first ? (Object.values(src)[0] || {}) : {});
+                    spec.fields.forEach((f) => {
+                        out[f.placeholder] = (obj && f.field in obj) ? obj[f.field] : (f.fallback != null ? f.fallback : "");
+                    });
+                } else {
+                    let val = src[choice];
+                    if (!val) val = spec.fallback_first ? (Object.values(src)[0] || "") : (spec.fallback != null ? spec.fallback : "");
+                    out[spec.placeholder] = val;
+                }
+            });
+            return out;
+        };
+
         const compilePromptFromUI = () => {
             if (!OPTIONS_CACHE) return;
             const anim = OPTIONS_CACHE.animations?.[cfg.prompt_preset];
             if (!anim || !anim.template) return;
-            const st = OPTIONS_CACHE.styles?.[cfg.style_preset] || Object.values(OPTIONS_CACHE.styles || {})[0] || {};
-            const bd = OPTIONS_CACHE.backdrops?.[cfg.backdrop_preset] || Object.values(OPTIONS_CACHE.backdrops || {})[0] || "";
             const loopRule = (cfg.loop_lock && anim.cyclic) ? (OPTIONS_CACHE.loop_rule_text || "") : "";
-            const compiled = anim.template
-                .replaceAll("{SUBJECT_TAG}", st.subject_tag || "character")
-                .replaceAll("{STYLE_LINE}", st.style_line || "")
-                .replaceAll("{DESC_STYLE}", st.desc_style || "")
-                .replaceAll("{BACKDROP}", bd)
+            const dmgList = OPTIONS_CACHE.damage_variants?.[anim.state] || [];
+            const dmg = dmgList.length ? dmgList[Math.floor(Math.random() * dmgList.length)] : "";
+            const bodyDesc = h3aBodyDesc(cfg.char_height, cfg.char_build, cfg.char_age);
+            const retentionKeep = bodyDesc
+                ? "face, hairstyle or headgear and build stay consistent; height and age follow the stated figures"
+                : "face, hairstyle or headgear and proportions stay consistent";
+            const partnerMap = OPTIONS_CACHE.partners || {};
+            const partner = partnerMap[anim.category] || partnerMap["Uncle"] || {};
+            const injections = resolveInjections(OPTIONS_CACHE.injections, OPTIONS_CACHE, selectionsFromCfg(OPTIONS_CACHE.injections));
+            // partner_desc may inject {STYLE_MATCH}; {STYLE_MATCH} may inject pronoun/poss — keep that order.
+            let compiled = anim.template
+                .replaceAll("{PARTNER_DESC}", partner.desc || "")
+                .replaceAll("{PARTNER_RETENTION}", partner.retention || "");
+            Object.entries(injections).forEach(([ph, val]) => { compiled = compiled.replaceAll(ph, val); });
+            compiled = compiled
+                .replaceAll("{PARTNER_PRONOUN}", partner.pronoun || "he")
+                .replaceAll("{PARTNER_POSS}", partner.poss || "his")
                 .replaceAll("{LOOP_RULE}", loopRule)
+                .replaceAll("{DAMAGE}", dmg)
+                .replaceAll("{BODY_DESC}", bodyDesc)
+                .replaceAll("{RETENTION_KEEP}", retentionKeep)
                 .replace(/  +/g, " ")
                 .trim();
             cfg.prompt = compiled;
@@ -368,10 +1167,29 @@ app.registerExtension({
         // ================= TAB 1: GENERATE =================
         const pGen = panels.gen;
         const presetRow = el("div", "h3a-grid2");
+        let stateGroups = new Map();
         let animationGroups = new Map();
+        const presetLabel = (key) => String(key).split(" - ").pop();
+        const selState = mkSelect([], "", (state) => {
+            const prevCat = selCategory.value;
+            const prevAction = String(cfg.prompt_preset || "").split(" - ").pop();
+            animationGroups = stateGroups.get(state) || new Map();
+            const cats = [...animationGroups.keys()];
+            const cat = cats.includes(prevCat) ? prevCat : (cats[0] || "");
+            selCategory._fill(cats, cat);
+            const presets = animationGroups.get(cat) || [];
+            const keep = presets.find((key) => presetLabel(key) === prevAction);
+            const pick = keep || presets[0];
+            selPreset._fill(presets.map((key) => [key, presetLabel(key)]), pick);
+            if (pick) {
+                cfg.prompt_preset = pick;
+                applyActionTagFromPreset(pick);
+                compilePromptFromUI();
+            }
+        });
         const selCategory = mkSelect([], "", (category) => {
             const presets = animationGroups.get(category) || [];
-            selPreset._fill(presets.map((key) => [key, key]), presets[0]);
+            selPreset._fill(presets.map((key) => [key, presetLabel(key)]), presets[0]);
             if (presets.length) {
                 cfg.prompt_preset = presets[0];
                 applyActionTagFromPreset(cfg.prompt_preset);
@@ -384,15 +1202,105 @@ app.registerExtension({
             compilePromptFromUI();
         });
         selPreset.style.flex = "1";
+        selPreset.style.minWidth = "150px";
         const btnReloadJSON = el("button", "h3a-btn", "🔄 Reload JSON"); btnReloadJSON.type = "button";
         const presetControls = el("div", "h3a-row");
         presetControls.append(selPreset, btnReloadJSON);
-        presetRow.append(mkField("Category", selCategory), mkField("Animation Preset", presetControls));
+        presetRow.append(
+            mkField("State", selState),
+            mkField("Category", selCategory),
+        );
+        const presetRow2 = el("div", "h3a-row");
+        presetRow2.append(mkField("Animation Preset", presetControls));
 
-        const injectGrid = el("div", "h3a-grid2");
-        const selStyle = mkSelect([], cfg.style_preset, (v) => { cfg.style_preset = v; compilePromptFromUI(); });
-        const selBackdrop = mkSelect([], cfg.backdrop_preset, (v) => { cfg.backdrop_preset = v; compilePromptFromUI(); });
-        injectGrid.append(mkField("Style Injection", selStyle), mkField("Backdrop Injection", selBackdrop));
+        const queueWrap = el("div", "h3a-col");
+        const queueHead = el("div", "h3a-row");
+        const queueLbl = el("div", "h3a-lbl", "标签组队列");
+        queueLbl.style.flex = "1";
+        const btnQueueAdd = el("button", "h3a-btn", "＋ 加入标签组");
+        btnQueueAdd.type = "button";
+        const btnQueueAddAll = el("button", "h3a-btn", "＋ 全类入队");
+        btnQueueAddAll.type = "button";
+        btnQueueAddAll.title = "把当前二阶分类下的全部预设一次性加入队列（已在队列中的自动跳过）";
+        const btnQueueClear = el("button", "h3a-btn", "清空队列");
+        btnQueueClear.type = "button";
+        queueHead.append(queueLbl, btnQueueAdd, btnQueueAddAll, btnQueueClear);
+        const queueList = el("div", "h3a-col");
+        const queueHint = el("div", "h3a-lbl", "有队列时按顺序逐个生成；为空时只生成当前选择");
+        queueWrap.append(queueHead, queueList, queueHint);
+
+        const renderQueue = () => {
+            queueList.innerHTML = "";
+            const q = Array.isArray(cfg.batch_queue) ? cfg.batch_queue : [];
+            if (!q.length) {
+                queueList.appendChild(el("div", "h3a-lbl", "（队列为空）"));
+                return;
+            }
+            q.forEach((item, i) => {
+                const row = el("div", "h3a-row");
+                row.style.cssText = "align-items:center;gap:4px;padding:2px 0;";
+                const idx = el("span", "h3a-lbl", String(i + 1).padStart(2, "0"));
+                idx.style.cssText = "width:18px;color:#64748b;";
+                const name = el("span", "", item.preset || item);
+                name.style.cssText = "flex:1;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+                const up = el("button", "h3a-btn", "↑");
+                const down = el("button", "h3a-btn", "↓");
+                const del = el("button", "h3a-btn", "✕");
+                [up, down, del].forEach((b) => { b.type = "button"; b.style.padding = "0 4px"; });
+                up.onclick = () => { if (i > 0) { q.splice(i - 1, 0, q.splice(i, 1)[0]); syncConfig(); renderQueue(); } };
+                down.onclick = () => { if (i < q.length - 1) { q.splice(i + 1, 0, q.splice(i, 1)[0]); syncConfig(); renderQueue(); } };
+                del.onclick = () => { q.splice(i, 1); syncConfig(); renderQueue(); };
+                row.append(idx, name, up, down, del);
+                queueList.appendChild(row);
+            });
+        };
+        btnQueueAdd.onclick = () => {
+            const preset = cfg.prompt_preset;
+            if (!preset) return;
+            const animDef = OPTIONS_CACHE?.animations?.[preset] || {};
+            const tag = (cfg.name_style === "compass" ? (animDef.tag_compass || animDef.tag_words) : (animDef.tag_words || animDef.tag_compass)) || "";
+            if (!Array.isArray(cfg.batch_queue)) cfg.batch_queue = [];
+            cfg.batch_queue.push({ preset, action_tag: tag });
+            syncConfig();
+            renderQueue();
+        };
+        btnQueueAddAll.onclick = () => {
+            const category = selCategory.value;
+            if (!category) return;
+            const presets = animationGroups.get(category) || [];
+            if (!presets.length) return;
+            if (!Array.isArray(cfg.batch_queue)) cfg.batch_queue = [];
+            const q = cfg.batch_queue;
+            let added = 0;
+            presets.forEach((preset) => {
+                const dup = q.some((it) => (it && typeof it === "object" ? it.preset : it) === preset);
+                if (dup) return;
+                const animDef = OPTIONS_CACHE?.animations?.[preset] || {};
+                const tag = (cfg.name_style === "compass" ? (animDef.tag_compass || animDef.tag_words) : (animDef.tag_words || animDef.tag_compass)) || "";
+                q.push({ preset, action_tag: tag });
+                added++;
+            });
+            syncConfig();
+            renderQueue();
+            statusTxt.textContent = added ? `已把「${h3aT(category)}」分类的 ${added} 个预设加入队列` : `「${h3aT(category)}」分类的预设都已在队列中`;
+        };
+        btnQueueClear.onclick = () => { cfg.batch_queue = []; syncConfig(); renderQueue(); };
+        renderQueue();
+
+        const injectGrid = el("div", "h3a-grid3");
+        const injectSelects = {};
+        const buildInjectSelects = (opts) => {
+            injectGrid.innerHTML = "";
+            Object.keys(injectSelects).forEach((k) => { delete injectSelects[k]; });
+            (opts.injections || []).forEach((spec) => {
+                const ckey = spec.config_key || (spec.key + "_preset");
+                const keys = Object.keys(opts[spec.source] || {});
+                if (!keys.includes(cfg[ckey]) && keys.length) cfg[ckey] = keys[0];
+                const sel = mkSelect(keys, cfg[ckey], (v) => { cfg[ckey] = v; compilePromptFromUI(); });
+                injectSelects[spec.key] = sel;
+                injectGrid.append(mkField(spec.label || (spec.key + " Injection"), sel));
+            });
+        };
 
         const txtPrompt = stopKeys(el("textarea", "h3a-txt"));
         txtPrompt.value = cfg.prompt;
@@ -401,7 +1309,8 @@ app.registerExtension({
         const loopRow = el("div", "h3a-row");
         const chkLoopLock = mkChk("Loop Lock (Start == End Pose)", "loop_lock", () => compilePromptFromUI());
         const chkHardLoop = mkChk("FL2VA: First = Last Frame", "hard_loop_fl2va");
-        loopRow.append(chkLoopLock.wrap, chkHardLoop.wrap);
+        const chkReroll = mkChk("Randomize Damage (reroll each run)", "reroll_damage");
+        loopRow.append(chkLoopLock.wrap, chkHardLoop.wrap, chkReroll.wrap);
 
         const quickGrid = el("div", "h3a-grid3");
         const inpW = stopKeys(el("input", "h3a-inp")); inpW.type = "number"; inpW.step = 32; inpW.value = cfg.width;
@@ -421,7 +1330,7 @@ app.registerExtension({
         btnLockSeed.type = "button";
         btnLockSeed.onclick = () => {
             cfg.seed_locked = !cfg.seed_locked;
-            btnLockSeed.textContent = cfg.seed_locked ? "🔒 Fixed" : "🔓 Auto";
+            btnLockSeed.textContent = h3aT(cfg.seed_locked ? "🔒 Fixed" : "🔓 Auto");
             btnLockSeed.classList.toggle("green", cfg.seed_locked);
             syncConfig();
         };
@@ -461,7 +1370,7 @@ app.registerExtension({
         detSampBody.append(sampGrid1, sampGrid2);
         detSamp.appendChild(detSampBody);
 
-        pGen.append(presetRow, injectGrid, mkField("Compiled Prompt", txtPrompt), loopRow, quickGrid, seedRow, detModels, detSamp);
+        pGen.append(presetRow, presetRow2, queueWrap, injectGrid, mkField("Compiled Prompt", txtPrompt), loopRow, quickGrid, seedRow, detModels, detSamp);
 
         // ================= TAB 2: MATTE =================
         const pMatte = panels.matte;
@@ -634,7 +1543,66 @@ app.registerExtension({
         const btnSyncComfy = el("button", "h3a-btn amber", "🔄 Sync Downstream Wires"); btnSyncComfy.type = "button";
         expBtns.append(btnExportNow, btnExportMirrored, btnSyncComfy);
 
-        pExport.append(stabGrid, expGrid, expGrid2, expPathPreview, chkOnlySheet.wrap, seqOptRow, chkOverwrite.wrap, chkManifest.wrap, chkLoopFlag.wrap, expBtns);
+        // ---- batch export (tag groups) ----
+        const batchHead = el("div", "h3a-row");
+        const batchLbl = el("div", "h3a-lbl", "批量导出（标签组队列）");
+        batchLbl.style.flex = "1";
+        const btnBatchAll = el("button", "h3a-btn green", "导出全部标签组"); btnBatchAll.type = "button";
+        const btnBatchSel = el("button", "h3a-btn", "导出选中"); btnBatchSel.type = "button";
+        batchHead.append(batchLbl, btnBatchAll, btnBatchSel);
+        const batchList = el("div", "h3a-col");
+        const batchHint = el("div", "h3a-lbl", "生成后按队列顺序列出；每个标签组各自导出到独立文件");
+        const batchWrap = el("div", "h3a-col");
+        batchWrap.append(batchHead, batchList, batchHint);
+
+        const renderBatchList = () => {
+            batchList.innerHTML = "";
+            const items = Array.isArray(studio.batchItems) ? studio.batchItems : [];
+            if (!items.length) {
+                batchList.appendChild(el("div", "h3a-lbl", "（尚无批量结果，先运行一次队列）"));
+                return;
+            }
+            items.forEach((it, i) => {
+                const row = el("label", "h3a-row");
+                row.style.cssText = "align-items:center;gap:6px;padding:2px 0;cursor:pointer;";
+                const cb = el("input");
+                cb.type = "checkbox";
+                cb.checked = true;
+                cb.dataset.idx = String(it.index ?? i);
+                const name = el("span", "", `${String(i + 1).padStart(2, "0")}  ${it.preset || it.action_tag}`);
+                name.style.cssText = "flex:1;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+                const tag = el("span", "h3a-lbl", it.action_tag || "");
+                row.append(cb, name, tag);
+                batchList.appendChild(row);
+            });
+        };
+
+        const selectedBatchIndices = () => [...batchList.querySelectorAll("input[type=checkbox]")]
+            .filter((c) => c.checked)
+            .map((c) => Number(c.dataset.idx));
+
+        const doBatchExport = async (all) => {
+            syncConfig();
+            const payload = { node_id: studio.nodeId, state: cfg, mirrored: false };
+            payload.items = all ? "all" : selectedBatchIndices();
+            if (!all && !payload.items.length) { statusTxt.textContent = "没有选中任何标签组。"; return; }
+            statusTxt.textContent = h3aT("导出中...");
+            const r = await api.fetchApi("/h3anim/studio_export", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            const d = await r.json();
+            if (d.ok) {
+                statusTxt.textContent = `已导出 ${d.count} 个标签组 → ${d.export_dir}`;
+            } else {
+                statusTxt.textContent = `批量导出错误：${d.error}`;
+            }
+        };
+        btnBatchAll.onclick = () => doBatchExport(true);
+        btnBatchSel.onclick = () => doBatchExport(false);
+        renderBatchList();
+
+        pExport.append(stabGrid, expGrid, expGrid2, expPathPreview, chkOnlySheet.wrap, seqOptRow, chkOverwrite.wrap, chkManifest.wrap, chkLoopFlag.wrap, expBtns, batchWrap);
 
         // ================= TAB 5: HISTORY =================
         const pHistory = panels.history;
@@ -651,7 +1619,7 @@ app.registerExtension({
         // Footer
         const footer = el("div", "h3a-footer");
         const statusTxt = el("span"); statusTxt.style.cssText = "font-size:10px;color:#94a3b8;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
-        statusTxt.textContent = "Ready.";
+        statusTxt.textContent = h3aT("Ready.");
         const footBtns = el("div", "h3a-row");
         const btnFootRun = el("button", "h3a-btn primary", "▶ Generate"); btnFootRun.type = "button";
         const btnFootExp = el("button", "h3a-btn green", "💾 Export"); btnFootExp.type = "button";
@@ -664,21 +1632,32 @@ app.registerExtension({
             inpAsset.value = cfg.asset_name;
             inpAction.value = cfg.action_tag;
             selNameStyle.value = cfg.name_style;
+            const selectedState = OPTIONS_CACHE?.animations?.[cfg.prompt_preset]?.state;
+            if (selectedState && stateGroups.has(selectedState)) {
+                selState.value = selectedState;
+                animationGroups = stateGroups.get(selectedState);
+            }
             const selectedCategory = [...animationGroups].find(([, presets]) => presets.includes(cfg.prompt_preset))?.[0];
             if (selectedCategory) {
                 selCategory.value = selectedCategory;
-                selPreset._fill(animationGroups.get(selectedCategory).map((key) => [key, key]), cfg.prompt_preset);
+                selPreset._fill(animationGroups.get(selectedCategory).map((key) => [key, presetLabel(key)]), cfg.prompt_preset);
             } else {
                 selPreset.value = cfg.prompt_preset;
             }
-            selStyle.value = cfg.style_preset;
-            selBackdrop.value = cfg.backdrop_preset;
+            (OPTIONS_CACHE?.injections || []).forEach((spec) => {
+                const sel = injectSelects[spec.key];
+                const ckey = spec.config_key || (spec.key + "_preset");
+                if (sel) sel.value = cfg[ckey];
+            });
+            inpHeight.value = cfg.char_height;
+            inpBuild.value = cfg.char_build;
+            inpAge.value = cfg.char_age;
             txtPrompt.value = cfg.prompt;
             inpW.value = cfg.width;
             inpH.value = cfg.height;
             inpDur.value = cfg.duration_sec;
             inpSeed.value = cfg.seed;
-            btnLockSeed.textContent = cfg.seed_locked ? "🔒 Fixed" : "🔓 Auto";
+            btnLockSeed.textContent = h3aT(cfg.seed_locked ? "🔒 Fixed" : "🔓 Auto");
             btnLockSeed.classList.toggle("green", cfg.seed_locked);
             selMode.value = cfg.mode;
             selUnet.value = cfg.unet_name;
@@ -744,13 +1723,13 @@ app.registerExtension({
             }
             if (!cnt) { lastSeamText = ""; return; }
             const pct = Math.max(0, Math.min(100, Math.round(100 - (diff / (cnt * 255)) * 100 * 2.2)));
-            lastSeamText = `Seam: ${pct}%`;
+            lastSeamText = `接缝：${pct}%`;
         };
 
         // --- Options & History Loaders ---
         const populateOptions = async (force = false) => {
             const opts = await fetchOptions(force);
-            if (!cfg.unet_name) cfg.unet_name = pickMatch(opts.unets, ["10eros", "ref2va", "minimax_h3", "h3"]);
+            if (!cfg.unet_name) cfg.unet_name = pickMatch(opts.unets, ["triprism", "10eros", "ref2va", "minimax_h3", "h3"]);
             if (!cfg.clip_name) cfg.clip_name = pickMatch(opts.clips, ["qwen3vl", "minimax"]);
             if (!cfg.video_vae_name) cfg.video_vae_name = pickMatch(opts.vaes, ["minimax_h3_video_vae", "video_vae"]);
             if (!cfg.bg_removal_model) cfg.bg_removal_model = pickMatch(opts.bg_models, ["birefnet", "lucida"], "none (use bg_mode keyer)");
@@ -762,24 +1741,26 @@ app.registerExtension({
             selBgModel._fill(opts.bg_models, cfg.bg_removal_model);
 
             const animKeys = Object.keys(opts.animations || {});
-            const styleKeys = Object.keys(opts.styles || {});
-            const bdKeys = Object.keys(opts.backdrops || {});
 
             if (!animKeys.includes(cfg.prompt_preset) && animKeys.length) cfg.prompt_preset = animKeys[1] || animKeys[0];
-            if (!styleKeys.includes(cfg.style_preset) && styleKeys.length) cfg.style_preset = styleKeys[0];
-            if (!bdKeys.includes(cfg.backdrop_preset) && bdKeys.length) cfg.backdrop_preset = bdKeys[0];
+            buildInjectSelects(opts);
 
-            animationGroups = new Map();
+            stateGroups = new Map();
             animKeys.forEach((key) => {
-                const category = opts.animations[key]?.category || "Other";
-                if (!animationGroups.has(category)) animationGroups.set(category, []);
-                animationGroups.get(category).push(key);
+                const anim = opts.animations[key] || {};
+                const state = anim.state || "Other";
+                const category = anim.category || "Other";
+                if (!stateGroups.has(state)) stateGroups.set(state, new Map());
+                const cats = stateGroups.get(state);
+                if (!cats.has(category)) cats.set(category, []);
+                cats.get(category).push(key);
             });
-            const selectedCategory = opts.animations[cfg.prompt_preset]?.category || "Other";
+            const selectedState = opts.animations[cfg.prompt_preset]?.state || [...stateGroups.keys()][0] || "";
+            selState._fill([...stateGroups.keys()], selectedState);
+            animationGroups = stateGroups.get(selectedState) || new Map();
+            const selectedCategory = opts.animations[cfg.prompt_preset]?.category || [...animationGroups.keys()][0] || "";
             selCategory._fill([...animationGroups.keys()], selectedCategory);
-            selPreset._fill((animationGroups.get(selectedCategory) || []).map((key) => [key, key]), cfg.prompt_preset);
-            selStyle._fill(styleKeys, cfg.style_preset);
-            selBackdrop._fill(bdKeys, cfg.backdrop_preset);
+            selPreset._fill((animationGroups.get(selectedCategory) || []).map((key) => [key, presetLabel(key)]), cfg.prompt_preset);
 
             if (!cfg.prompt) compilePromptFromUI();
             refreshUIFromConfig();
@@ -788,14 +1769,14 @@ app.registerExtension({
         populateOptions();
 
         const refreshHistoryList = async () => {
-            histList.innerHTML = "<div style='color:#94a3b8;padding:8px;'>Loading history from disk...</div>";
+            histList.innerHTML = "<div style='color:#94a3b8;padding:8px;'>正在从磁盘加载历史记录...</div>";
             try {
                 const r = await api.fetchApi("/h3anim/history");
                 const d = await r.json();
                 const items = d.items || [];
                 histList.innerHTML = "";
                 if (!items.length) {
-                    histList.innerHTML = "<div style='color:#64748b;padding:12px;text-align:center;'>No cached generations found on disk.</div>";
+                    histList.innerHTML = "<div style='color:#64748b;padding:12px;text-align:center;'>磁盘上未找到缓存的生成记录。</div>";
                     return;
                 }
                 items.forEach((it) => {
@@ -813,7 +1794,7 @@ app.registerExtension({
 
                     const btnLoad = el("button", "h3a-btn primary", "Load"); btnLoad.type = "button";
                     btnLoad.onclick = async () => {
-                        statusTxt.textContent = `Reading ${it.asset_name}/${it.action_tag} from disk cache...`;
+                        statusTxt.textContent = `正在从磁盘缓存读取 ${it.asset_name}/${it.action_tag}...`;
                         const resp = await api.fetchApi("/h3anim/history_load", {
                             method: "POST", headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ node_id: studio.nodeId, history_id: it.id, config: cfg }),
@@ -829,9 +1810,9 @@ app.registerExtension({
                             }
                             cfg.sequence = [];
                             loadPreviewInfo(res, true);
-                            statusTxt.textContent = `✅ Loaded ${it.asset_name}/${it.action_tag} from disk!`;
+                            statusTxt.textContent = `✅ 已从磁盘加载 ${it.asset_name}/${it.action_tag}！`;
                         } else {
-                            statusTxt.textContent = `History load error: ${res.error}`;
+                            statusTxt.textContent = `历史记录加载错误：${res.error}`;
                         }
                     };
                     const btnDelH = el("button", "h3a-btn danger", "✕"); btnDelH.type = "button";
@@ -846,7 +1827,7 @@ app.registerExtension({
                     histList.appendChild(card);
                 });
             } catch (e) {
-                histList.innerHTML = `<div style='color:#fca5a5;padding:8px;'>Error: ${e}</div>`;
+                histList.innerHTML = `<div style='color:#fca5a5;padding:8px;'>错误：${e}</div>`;
             }
         };
 
@@ -862,7 +1843,7 @@ app.registerExtension({
         btnReloadJSON.onclick = async () => {
             await populateOptions(true);
             compilePromptFromUI();
-            statusTxt.textContent = "Reloaded presets.json.";
+            statusTxt.textContent = h3aT("Reloaded presets.json.");
         };
 
         // --- Studio Player & Filmstrip ---
@@ -986,7 +1967,7 @@ app.registerExtension({
                 };
                 seqStrip.appendChild(card);
             });
-            seqSummary.textContent = `Active Sequence (${cfg.sequence.length}f) ${lastSeamText ? "• " + lastSeamText : ""}: [${cfg.sequence.map((s) => s.idx).join(", ")}]`;
+            seqSummary.textContent = `活动序列（${cfg.sequence.length} 帧）${lastSeamText ? " • " + lastSeamText : ""}：[${cfg.sequence.map((s) => s.idx).join(", ")}]`;
         };
 
         const renderRawStrip = () => {
@@ -1025,6 +2006,10 @@ app.registerExtension({
         const loadPreviewInfo = (info, autoSwitchStudio = false) => {
             studio.nodeId = String(info.node_id || node.id);
             studio.thumbScale = Number(info.thumb_scale || 1.0);
+            if (Array.isArray(info.batch_items)) {
+                studio.batchItems = info.batch_items;
+                renderBatchList();
+            }
             const bust = info.cache_bust || Date.now();
             let loadedCnt = 0;
             studio.images = (info.preview_frames || []).map((f) => {
@@ -1046,7 +2031,7 @@ app.registerExtension({
             }
             renderRawStrip();
             studio.cursor = 0; drawFrame();
-            statusTxt.textContent = `Loaded ${n} frames (${info.src_w}×${info.src_h}).`;
+            statusTxt.textContent = `已加载 ${n} 帧（${info.src_w}×${info.src_h}）。`;
             if (autoSwitchStudio) switchTab("studio");
         };
 
@@ -1091,7 +2076,7 @@ app.registerExtension({
             if (d.ok && Array.isArray(d.indices)) {
                 cfg.sequence = d.indices.map((i) => ({ idx: i, dx: 0, dy: 0 }));
                 studio.cursor = 0; refreshStrips(); drawFrame();
-            } else statusTxt.textContent = `Auto Loop error: ${d.error}`;
+            } else statusTxt.textContent = `自动循环错误：${d.error}`;
         };
 
         btnMvL.onclick = () => {
@@ -1126,27 +2111,31 @@ app.registerExtension({
 
         btnRematteNow.onclick = async () => {
             syncConfig();
-            statusTxt.textContent = "Re-matting cached frames...";
+            statusTxt.textContent = h3aT("Re-matting cached frames...");
             const r = await api.fetchApi("/h3anim/rematte", {
                 method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ node_id: studio.nodeId, config: cfg }),
             });
             const d = await r.json();
             if (d.ok) loadPreviewInfo(d, true);
-            else statusTxt.textContent = `Re-matte error: ${d.error}`;
+            else statusTxt.textContent = `重新抠像错误：${d.error}`;
         };
 
         const doExport = async (mirrored = false) => {
             syncConfig();
-            statusTxt.textContent = mirrored ? "Exporting mirrored copy..." : "Exporting...";
+            const batchMode = Array.isArray(studio.batchItems) && studio.batchItems.length > 1;
+            statusTxt.textContent = mirrored ? h3aT("Exporting mirrored copy...") : h3aT("Exporting...");
+            const payload = { node_id: studio.nodeId, state: cfg, mirrored };
+            if (batchMode) payload.items = "all";
             const r = await api.fetchApi("/h3anim/studio_export", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ node_id: studio.nodeId, state: cfg, mirrored }),
+                body: JSON.stringify(payload),
             });
             const d = await r.json();
-            statusTxt.textContent = d.ok
-                ? `✅ Saved ${d.run_prefix}_sheet.png + JSON (${d.saved_count} files)`
-                : `Export error: ${d.error}`;
+            if (!d.ok) { statusTxt.textContent = `导出错误：${d.error}`; return; }
+            statusTxt.textContent = batchMode
+                ? `✅ 已导出 ${d.count} 个标签组 → ${d.export_dir}`
+                : `✅ 已保存 ${d.run_prefix}_sheet.png + JSON（${d.saved_count} 个文件）`;
         };
         btnExportNow.onclick = () => doExport(false);
         btnFootExp.onclick = () => doExport(false);
@@ -1157,6 +2146,7 @@ app.registerExtension({
                 cfg.seed = Math.floor(Math.random() * 1e14);
                 inpSeed.value = cfg.seed;
             }
+            if (cfg.reroll_damage && cfg.prompt_preset) compilePromptFromUI();
             syncConfig();
             app.queuePrompt(0, 1);
         };

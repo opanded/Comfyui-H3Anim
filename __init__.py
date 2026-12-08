@@ -6,7 +6,9 @@ from .h3_one_node import (
     clear_history,
     compute_best_loop_indices,
     delete_history_item,
+    export_batch,
     export_from_cache,
+    export_video_from_cache,
     get_all_options,
     list_history,
     load_history_into_node,
@@ -96,11 +98,18 @@ async def h3anim_auto_loop(request):
 async def h3anim_studio_export(request):
     try:
         data = await request.json()
-        result = export_from_cache(
-            node_id=str(data.get("node_id", "")),
-            state=data.get("state", {}),
-            mirrored=bool(data.get("mirrored", False)),
-        )
+        node_id = str(data.get("node_id", ""))
+        state = data.get("state", {})
+        mirrored = bool(data.get("mirrored", False))
+        if data.get("video"):
+            result = export_video_from_cache(node_id=node_id, state=state, mirrored=mirrored)
+            return web.json_response({"ok": True, **result})
+        items = data.get("items")
+        if items is not None:
+            indices = None if items == "all" else [int(x) for x in items]
+            result = export_batch(node_id, state, indices=indices, mirrored=mirrored)
+            return web.json_response({"ok": True, **result})
+        result = export_from_cache(node_id=node_id, state=state, mirrored=mirrored)
         return web.json_response({"ok": True, **result})
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=400)
