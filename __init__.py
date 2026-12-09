@@ -14,13 +14,16 @@ from .h3_one_node import (
     load_history_into_node,
     rematte_from_cache,
 )
+from .h3_image_studio import H3AnimImageStudio, get_image_options
 
 NODE_CLASS_MAPPINGS = {
     "H3AnimOneNode": H3AnimOneNode,
+    "H3AnimImageStudio": H3AnimImageStudio,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "H3AnimOneNode": "H3Anim One-Node Studio",
+    "H3AnimImageStudio": "H3Anim Image Studio (pDMD 2-step)",
 }
 
 WEB_DIRECTORY = "./web/js"
@@ -30,7 +33,7 @@ __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
 
 @PromptServer.instance.routes.get("/h3anim/options")
 async def h3anim_get_options(request):
-    return web.json_response({"ok": True, **get_all_options()})
+    return web.json_response({"ok": True, **get_image_options()})
 
 
 @PromptServer.instance.routes.get("/h3anim/history")
