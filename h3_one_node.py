@@ -17,7 +17,7 @@ from PIL import Image
 from .matting import compute_rgba_frames, stabilize_and_pack, tensor_to_pil_rgba
 
 _PRESETS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
-_MAX_HISTORY = 12
+_MAX_HISTORY = 40
 
 _RAW_VIDEO_CACHE: dict[tuple, torch.Tensor] = {}
 _LAST_RAW_FOR_NODE: dict[str, torch.Tensor] = {}
@@ -162,7 +162,9 @@ def _mirror_action_name(action: str) -> str:
 # --- DISK-BASED PERSISTENT HISTORY ---
 
 def _history_dir() -> str:
-    d = os.path.join(folder_paths.get_temp_directory(), "h3anim_history")
+    # ComfyUI wipes temp/ on startup and shutdown, so history must live under
+    # output/ (served by /view with type=output) to survive server restarts.
+    d = os.path.join(folder_paths.get_output_directory(), "H3Anim", "history")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -216,8 +218,8 @@ def _save_to_history(raw_images: torch.Tensor, matted_rgba: torch.Tensor, meta: 
             shutil.copyfile(src_path, dst_path)
             stored_previews.append({
                 "filename": tf["filename"],
-                "subfolder": os.path.join("h3anim_history", hid).replace("\\", "/"),
-                "type": "temp"
+                "subfolder": os.path.join("H3Anim", "history", hid).replace("\\", "/"),
+                "type": "output"
             })
 
     entry = {
@@ -259,6 +261,9 @@ def list_history() -> list[dict]:
     items = _read_history_index()
     valid = [it for it in items if os.path.isdir(os.path.join(hdir, it.get("id", "")))]
     if len(valid) != len(items):
+        valid_ids = {it.get("id") for it in valid}
+        dropped = [it.get("id", "?") for it in items if it.get("id") not in valid_ids]
+        print(f"[H3Anim] history: dropped {len(dropped)} entries with missing folders: {dropped}")
         _write_history_index(valid)
     return valid
 
@@ -1216,7 +1221,10 @@ def _generate_pipeline(queue, nid, cfg, pack_cfg, opts, bundle, ref_image_1, ref
         item_cfg = dict(cfg)
         item_cfg["prompt_preset"] = item["preset"]
         item_cfg["action_tag"] = item["tag"]
-        item_cfg["prompt"] = ""
+        # A compiled/manual prompt belongs to the selected preset only; batch items
+        # (or a batch_queue entry pointing elsewhere) must compile their own template.
+        if len(queue) > 1 or item["preset"] != cfg.get("prompt_preset"):
+            item_cfg["prompt"] = ""
         nid_item = nid if len(queue) == 1 else f"{nid}_{i + 1}"
         jobs.append(_encode_one(
             nid_item, item_cfg, opts, bundle,

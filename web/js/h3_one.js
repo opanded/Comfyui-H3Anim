@@ -729,7 +729,11 @@ function injectStyles() {
             background: #12151d; border: 1px solid #2b3242; border-radius: 8px;
             color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif;
             font-size: 11px; box-sizing: border-box; width: 100%; user-select: none;
+            overflow-y: auto; overflow-x: hidden;
         }
+        .h3a-root::-webkit-scrollbar { width: 8px; }
+        .h3a-root::-webkit-scrollbar-thumb { background: #394257; border-radius: 4px; }
+        .h3a-root::-webkit-scrollbar-track { background: transparent; }
         .h3a-tabs {
             display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
             background: #0b0d12; padding: 3px; border-radius: 6px; border: 1px solid #232836;
@@ -837,6 +841,8 @@ api.addEventListener("executed", (event) => {
     const fn = ONE_NODES.get(nodeId);
     if (fn && info) fn(info);
 });
+api.addEventListener("execution_error", () => QUEUE_FAIL_HOOKS.forEach((fn) => fn()));
+const QUEUE_FAIL_HOOKS = new Set();
 
 app.registerExtension({
     name: "H3Anim.OneNodeStudio",
@@ -873,6 +879,16 @@ app.registerExtension({
             lora_strength: Number(saved.lora_strength ?? 1.0),
             mode: saved.mode || "Reference to Video (Ref2VA)",
             prompt_preset: saved.prompt_preset || "Walk - Right (E)",
+            recent_presets: Array.isArray(saved.recent_presets) ? saved.recent_presets.slice(0, 5) : [],
+            // 列表自定义顺序与星标：两个下拉各自保存顺序数组、星标集合、仅★过滤开关
+            state_order: Array.isArray(saved.state_order) ? saved.state_order : [],
+            state_stars: Array.isArray(saved.state_stars) ? saved.state_stars : [],
+            state_star_only: Boolean(saved.state_star_only),
+            state_hidden: Array.isArray(saved.state_hidden) ? saved.state_hidden : [],
+            preset_order: Array.isArray(saved.preset_order) ? saved.preset_order : [],
+            preset_stars: Array.isArray(saved.preset_stars) ? saved.preset_stars : [],
+            preset_star_only: Boolean(saved.preset_star_only),
+            preset_hidden: Array.isArray(saved.preset_hidden) ? saved.preset_hidden : [],
             style_preset: saved.style_preset || "Realistic Pixel Art (Daggerfall 2.5D)",
             backdrop_preset: saved.backdrop_preset || "Neutral Gray (#808080)",
             camera_preset: saved.camera_preset || "Eye-Level",
@@ -996,6 +1012,118 @@ app.registerExtension({
             s.onchange = () => { onChange(s.value); syncConfig(); };
             s._fill = fill;
             return s;
+        };
+        // 带排序 + 星标 + 删除（隐藏）的下拉：顺序/星标/隐藏 持久化在 cfg 的对应数组里
+        const mkRankedSelect = ({ getList, getCurrent, onChange, orderArr, starsArr, starOnlyKey, hiddenArr, filterFn }) => {
+            const wrap = el("div", "h3a-col");
+            wrap.style.cssText = "flex:1;min-width:0;";
+            const row = el("div", "h3a-row");
+            row.style.cssText = "gap:3px;";
+            const s = stopKeys(el("select", "h3a-sel"));
+            s.style.flex = "1";
+            const btnUp = el("button", "h3a-btn", "↑"); btnUp.type = "button";
+            const btnDown = el("button", "h3a-btn", "↓"); btnDown.type = "button";
+            const btnStar = el("button", "h3a-btn", "☆"); btnStar.type = "button";
+            const btnStarOnly = el("button", "h3a-btn", "★仅"); btnStarOnly.type = "button";
+            const btnDel = el("button", "h3a-btn danger", "✕"); btnDel.type = "button";
+            const btnRestore = el("button", "h3a-btn", "↺"); btnRestore.type = "button";
+            [btnUp, btnDown, btnStar, btnStarOnly, btnDel, btnRestore].forEach((b) => { b.style.cssText = "padding:3px 5px;font-size:10px;"; });
+            btnUp.title = "上移当前项"; btnDown.title = "下移当前项";
+            btnStar.title = "星标收藏当前项（选项显示 ★ 前缀）"; btnStarOnly.title = "仅显示星标项";
+            btnDel.title = "从列表删除当前项（可点 ↺ 恢复）"; btnRestore.title = "恢复所有已删除项";
+            row.append(s, btnUp, btnDown, btnStar, btnStarOnly, btnDel, btnRestore);
+
+            let displayed = []; // 当前显示顺序：[val, lbl]
+            const orderedVals = (vals) => {
+                const seen = new Set(vals);
+                const head = orderArr.filter((v) => seen.has(v));       // 用户排过的顺序
+                return [...head, ...vals.filter((v) => !head.includes(v))];
+            };
+            const refresh = () => {
+                let raw = getList();                                    // [{val,lbl}]
+                if (filterFn) raw = raw.filter((x) => filterFn(x.val, x.lbl));
+                if (hiddenArr) raw = raw.filter((x) => !hiddenArr.includes(x.val));
+                const vals = orderedVals(raw.map((x) => x.val));
+                const labelOf = new Map(raw.map((x) => [x.val, x.lbl]));
+                const starred = (v) => starsArr.includes(v);
+                displayed = vals
+                    .filter((v) => !cfg[starOnlyKey] || starred(v))
+                    .map((v) => [v, (starred(v) ? "★ " : "") + h3aT(labelOf.get(v) ?? v)]);
+                const cur = getCurrent();
+                s.innerHTML = "";
+                displayed.forEach(([val, lbl]) => {
+                    const o = el("option", "", lbl);
+                    o.value = val;
+                    if (val === cur) o.selected = true;
+                    s.appendChild(o);
+                });
+                if (!displayed.some(([v]) => v === cur) && displayed.length) {
+                    s.value = displayed[0][0];
+                }
+                const effectiveCur = s.value || cur;
+                btnStar.textContent = effectiveCur && starred(effectiveCur) ? "★" : "☆";
+                btnStarOnly.classList.toggle("green", Boolean(cfg[starOnlyKey]));
+            };
+            const move = (dir) => {
+                const cur = s.value;
+                if (!cur) return;
+                const base = getList().map((x) => x.val);
+                const vals = orderedVals(base);
+                const i = vals.indexOf(cur);
+                const j = i + dir;
+                if (i < 0 || j < 0 || j >= vals.length) return;
+                [vals[i], vals[j]] = [vals[j], vals[i]];
+                orderArr.length = 0;
+                orderArr.push(...vals);
+                syncConfig();
+                refresh();
+            };
+            const toggleStar = () => {
+                const cur = s.value;
+                if (!cur) return;
+                const i = starsArr.indexOf(cur);
+                if (i >= 0) starsArr.splice(i, 1); else starsArr.push(cur);
+                syncConfig();
+                refresh();
+            };
+            btnUp.onclick = () => move(-1);
+            btnDown.onclick = () => move(1);
+            btnStar.onclick = toggleStar;
+            btnStarOnly.onclick = () => { cfg[starOnlyKey] = !cfg[starOnlyKey]; syncConfig(); refresh(); };
+            btnDel.onclick = () => {
+                const cur = s.value;
+                if (!cur || !hiddenArr) return;
+                const wasCurrent = (getCurrent() === cur);
+                if (!hiddenArr.includes(cur)) hiddenArr.push(cur);
+                // 从星标里移除，避免"仅★"下残留
+                const si = starsArr.indexOf(cur);
+                if (si >= 0) starsArr.splice(si, 1);
+                if (wasCurrent) {
+                    // 先同步当前值，再重建列表：否则 getCurrent() 仍指向被删项，
+                    // refresh 会把选中切到首项，但 cfg 没跟上，造成下拉与配置脱节
+                    const raw = getList().map((x) => x.val).filter((v) => !hiddenArr.includes(v));
+                    const next = raw[0] || "";
+                    if (next) {
+                        cfg.prompt_preset = next;
+                        applyActionTagFromPreset(next);
+                    }
+                }
+                refresh();
+                if (wasCurrent && cfg.prompt_preset) onChange(cfg.prompt_preset);
+                syncConfig();
+                refresh();
+            };
+            btnRestore.onclick = () => {
+                if (!hiddenArr || !hiddenArr.length) return;
+                hiddenArr.length = 0;
+                syncConfig();
+                refresh();
+            };
+            s.onchange = () => { onChange(s.value); syncConfig(); refresh(); };
+            s._fill = refresh;
+            s._refresh = refresh;
+            wrap.append(row);
+            return { select: s, wrap, refresh };
         };
         const mkSlider = (min, max, step, val, onChange) => {
             const badge = el("span", "", String(val));
@@ -1127,7 +1255,14 @@ app.registerExtension({
             return out;
         };
 
-        const compilePromptFromUI = () => {
+        let manualPrompt = false; // 用户手改提示词后为 true，阻止自动编译静默覆盖
+        const compilePromptFromUI = (force = false) => {
+            if (manualPrompt && !force) return;
+            if (force && manualPrompt) {
+                manualPrompt = false;
+                if (typeof promptManualTag !== "undefined" && promptManualTag) promptManualTag.textContent = "";
+                if (typeof btnRecompile !== "undefined" && btnRecompile) btnRecompile.style.display = "none";
+            }
             if (!OPTIONS_CACHE) return;
             const anim = OPTIONS_CACHE.animations?.[cfg.prompt_preset];
             if (!anim || !anim.template) return;
@@ -1170,48 +1305,137 @@ app.registerExtension({
         let stateGroups = new Map();
         let animationGroups = new Map();
         const presetLabel = (key) => String(key).split(" - ").pop();
-        const selState = mkSelect([], "", (state) => {
-            const prevCat = selCategory.value;
-            const prevAction = String(cfg.prompt_preset || "").split(" - ").pop();
-            animationGroups = stateGroups.get(state) || new Map();
-            const cats = [...animationGroups.keys()];
-            const cat = cats.includes(prevCat) ? prevCat : (cats[0] || "");
-            selCategory._fill(cats, cat);
-            const presets = animationGroups.get(cat) || [];
-            const keep = presets.find((key) => presetLabel(key) === prevAction);
-            const pick = keep || presets[0];
-            selPreset._fill(presets.map((key) => [key, presetLabel(key)]), pick);
-            if (pick) {
-                cfg.prompt_preset = pick;
-                applyActionTagFromPreset(pick);
-                compilePromptFromUI();
-            }
+        let presetSearchKw = "";
+        // 状态下拉：↑↓ 排序 + ☆星标（顺序/星标/仅★ 持久化）
+        const stateRanked = mkRankedSelect({
+            getList: () => [...stateGroups.keys()].map((v) => ({ val: v, lbl: h3aT(v) })),
+            getCurrent: () => cfg.prompt_preset ? (OPTIONS_CACHE?.animations?.[cfg.prompt_preset]?.state || "") : "",
+            orderArr: cfg.state_order,
+            starsArr: cfg.state_stars,
+            starOnlyKey: "state_star_only",
+            hiddenArr: cfg.state_hidden,
+            onChange: (state) => {
+                const prevCat = selCategory.value;
+                const prevAction = String(cfg.prompt_preset || "").split(" - ").pop();
+                animationGroups = stateGroups.get(state) || new Map();
+                const cats = [...animationGroups.keys()];
+                const cat = cats.includes(prevCat) ? prevCat : (cats[0] || "");
+                selCategory._fill(cats, cat);
+                const presets = (animationGroups.get(cat) || []).filter((k) => !(cfg.preset_hidden || []).includes(k));
+                const keep = presets.find((key) => presetLabel(key) === prevAction);
+                const pick = keep || presets[0];
+                presetSearchKw = "";
+                inpPresetSearch.value = "";
+                currentPresetList = presets.slice();
+                presetRanked.refresh();
+                if (pick) {
+                    cfg.prompt_preset = pick;
+                    applyActionTagFromPreset(pick);
+                    presetRanked.refresh();
+                    compilePromptFromUI(true);
+                }
+            },
         });
+        const selState = stateRanked.select;
         const selCategory = mkSelect([], "", (category) => {
-            const presets = animationGroups.get(category) || [];
-            selPreset._fill(presets.map((key) => [key, presetLabel(key)]), presets[0]);
+            const presets = (animationGroups.get(category) || []).filter((k) => !(cfg.preset_hidden || []).includes(k));
+            presetSearchKw = "";
+            inpPresetSearch.value = "";
+            currentPresetList = presets.slice();
+            presetRanked.refresh();
             if (presets.length) {
                 cfg.prompt_preset = presets[0];
                 applyActionTagFromPreset(cfg.prompt_preset);
-                compilePromptFromUI();
+                presetRanked.refresh();
+                compilePromptFromUI(true);
             }
         });
-        const selPreset = mkSelect([], cfg.prompt_preset, (v) => {
-            cfg.prompt_preset = v;
-            applyActionTagFromPreset(v);
-            compilePromptFromUI();
+        // 预设下拉：↑↓ 排序 + ☆星标 + 搜索（顺序/星标/仅★ 持久化）
+        let currentPresetList = [];
+        const setPresetList = (list, cur) => {
+            currentPresetList = Array.isArray(list) ? list.slice() : [];
+            if (cur) cfg.prompt_preset = cur;
+            stateRanked.refresh();
+            presetRanked.refresh();
+        };
+        const presetRanked = mkRankedSelect({
+            getList: () => currentPresetList.map((key) => ({ val: key, lbl: presetLabel(key) })),
+            getCurrent: () => cfg.prompt_preset,
+            orderArr: cfg.preset_order,
+            starsArr: cfg.preset_stars,
+            starOnlyKey: "preset_star_only",
+            hiddenArr: cfg.preset_hidden,
+            filterFn: (val, lbl) => {
+                if (!presetSearchKw) return true;
+                const kw = presetSearchKw.toLowerCase();
+                return lbl.toLowerCase().includes(kw) || h3aT(lbl).includes(kw) || val.toLowerCase().includes(kw);
+            },
+            onChange: (v) => {
+                cfg.prompt_preset = v;
+                pushRecentPreset(v);
+                applyActionTagFromPreset(v);
+                compilePromptFromUI(true);
+            },
         });
-        selPreset.style.flex = "1";
-        selPreset.style.minWidth = "150px";
-        const btnReloadJSON = el("button", "h3a-btn", "🔄 Reload JSON"); btnReloadJSON.type = "button";
+        const selPreset = presetRanked.select;
+        const btnReloadJSON = el("button", "h3a-btn", "🔄 Reload JSON"); btnReloadJSON.type = "button"; btnReloadJSON.title = "从磁盘重新加载 presets.json";
         const presetControls = el("div", "h3a-row");
-        presetControls.append(selPreset, btnReloadJSON);
+        presetControls.append(presetRanked.wrap, btnReloadJSON);
+
+        const inpPresetSearch = stopKeys(el("input", "h3a-inp"));
+        inpPresetSearch.placeholder = "搜索预设（中文名 / 英文名）";
+        inpPresetSearch.title = "按名称过滤当前分类下的预设，不影响生成配置";
+        inpPresetSearch.oninput = () => {
+            presetSearchKw = inpPresetSearch.value.trim();
+            presetRanked.refresh();
+        };
+        const recentWrap = el("div", "h3a-row");
+        const recentLbl = el("span", "h3a-lbl", "最近使用：");
+        recentWrap.append(recentLbl);
+        const renderRecent = () => {
+            recentWrap.querySelectorAll("button").forEach((b) => b.remove());
+            const recents = (cfg.recent_presets || []).filter((k) => OPTIONS_CACHE?.animations?.[k] && !(cfg.preset_hidden || []).includes(k));
+            if (!recents.length) { recentWrap.appendChild(el("span", "h3a-lbl", "（无）")); return; }
+            recents.forEach((key) => {
+                const b = el("button", "h3a-btn", presetLabel(key));
+                b.type = "button";
+                b.title = key;
+                b.style.cssText = "padding:2px 5px;font-size:10px;";
+                b.onclick = () => {
+                    const st = OPTIONS_CACHE.animations[key].state;
+                    const cat2 = OPTIONS_CACHE.animations[key].category;
+                    cfg.prompt_preset = key;
+                    if (stateGroups.has(st)) {
+                        selState.value = st;
+                        animationGroups = stateGroups.get(st);
+                        selCategory._fill([...animationGroups.keys()], cat2);
+                    }
+                    setPresetList(animationGroups.get(cat2) || [], key);
+                    inpPresetSearch.value = "";
+                    pushRecentPreset(key);
+                    applyActionTagFromPreset(key);
+                    compilePromptFromUI();
+                };
+                recentWrap.appendChild(b);
+            });
+        };
+        const pushRecentPreset = (key) => {
+            if (!key) return;
+            const list = (cfg.recent_presets || []).filter((k) => k !== key);
+            list.unshift(key);
+            cfg.recent_presets = list.slice(0, 5);
+            renderRecent();
+            syncConfig();
+        };
+        renderRecent();
         presetRow.append(
-            mkField("State", selState),
+            mkField("State", stateRanked.wrap),
             mkField("Category", selCategory),
         );
         const presetRow2 = el("div", "h3a-row");
         presetRow2.append(mkField("Animation Preset", presetControls));
+        const presetRow3 = el("div", "h3a-col");
+        presetRow3.append(inpPresetSearch, recentWrap);
 
         const queueWrap = el("div", "h3a-col");
         const queueHead = el("div", "h3a-row");
@@ -1219,16 +1443,26 @@ app.registerExtension({
         queueLbl.style.flex = "1";
         const btnQueueAdd = el("button", "h3a-btn", "＋ 加入标签组");
         btnQueueAdd.type = "button";
+        btnQueueAdd.title = "把当前选中的预设加入队列";
         const btnQueueAddAll = el("button", "h3a-btn", "＋ 全类入队");
         btnQueueAddAll.type = "button";
         btnQueueAddAll.title = "把当前二阶分类下的全部预设一次性加入队列（已在队列中的自动跳过）";
-        const btnQueueClear = el("button", "h3a-btn", "清空队列");
+        const btnQueueClear = el("button", "h3a-btn danger", "清空队列");
         btnQueueClear.type = "button";
         queueHead.append(queueLbl, btnQueueAdd, btnQueueAddAll, btnQueueClear);
         const queueList = el("div", "h3a-col");
-        const queueHint = el("div", "h3a-lbl", "有队列时按顺序逐个生成；为空时只生成当前选择");
+        const queueHint = el("div", "h3a-lbl", "按顺序逐个生成；为空时只生成当前选择 · 全队共用当前注入配置，可拖拽排序");
+        queueHint.style.cssText = "line-height:1.35;color:#64748b;";
         queueWrap.append(queueHead, queueList, queueHint);
 
+        const queueStatus = new Map(); // 队列项对象 -> pending|running|done|failed（运行时状态，不写入配置）
+        const statusBadge = (st) => {
+            const colors = { pending: "#64748b", running: "#60a5fa", done: "#4ade80", failed: "#f87171" };
+            const texts = { pending: "待生成", running: "生成中", done: "完成", failed: "失败" };
+            const b = el("span", "", texts[st] || texts.pending);
+            b.style.cssText = `font-size:9px;color:${colors[st] || colors.pending};white-space:nowrap;`;
+            return b;
+        };
         const renderQueue = () => {
             queueList.innerHTML = "";
             const q = Array.isArray(cfg.batch_queue) ? cfg.batch_queue : [];
@@ -1238,19 +1472,30 @@ app.registerExtension({
             }
             q.forEach((item, i) => {
                 const row = el("div", "h3a-row");
-                row.style.cssText = "align-items:center;gap:4px;padding:2px 0;";
+                row.style.cssText = "align-items:center;gap:4px;padding:2px 0;cursor:grab;";
+                row.draggable = true;
+                row.ondragstart = (e) => { e.dataTransfer.setData("text/plain", String(i)); e.dataTransfer.effectAllowed = "move"; };
+                row.ondragover = (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; };
+                row.ondrop = (e) => {
+                    e.preventDefault();
+                    const from = Number(e.dataTransfer.getData("text/plain"));
+                    if (!Number.isInteger(from) || from === i) return;
+                    q.splice(i, 0, q.splice(from, 1)[0]);
+                    syncConfig(); renderQueue();
+                };
                 const idx = el("span", "h3a-lbl", String(i + 1).padStart(2, "0"));
                 idx.style.cssText = "width:18px;color:#64748b;";
-                const name = el("span", "", item.preset || item);
+                const name = el("span", "", (item && typeof item === "object" ? item.preset : item) || "");
                 name.style.cssText = "flex:1;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
                 const up = el("button", "h3a-btn", "↑");
                 const down = el("button", "h3a-btn", "↓");
-                const del = el("button", "h3a-btn", "✕");
+                const del = el("button", "h3a-btn danger", "✕");
                 [up, down, del].forEach((b) => { b.type = "button"; b.style.padding = "0 4px"; });
+                up.title = "上移"; down.title = "下移"; del.title = "从队列移除";
                 up.onclick = () => { if (i > 0) { q.splice(i - 1, 0, q.splice(i, 1)[0]); syncConfig(); renderQueue(); } };
                 down.onclick = () => { if (i < q.length - 1) { q.splice(i + 1, 0, q.splice(i, 1)[0]); syncConfig(); renderQueue(); } };
-                del.onclick = () => { q.splice(i, 1); syncConfig(); renderQueue(); };
-                row.append(idx, name, up, down, del);
+                del.onclick = () => { q.splice(i, 1); queueStatus.delete(item); syncConfig(); renderQueue(); };
+                row.append(idx, name, statusBadge(queueStatus.get(item)), up, down, del);
                 queueList.appendChild(row);
             });
         };
@@ -1304,7 +1549,28 @@ app.registerExtension({
 
         const txtPrompt = stopKeys(el("textarea", "h3a-txt"));
         txtPrompt.value = cfg.prompt;
-        txtPrompt.oninput = () => { cfg.prompt = txtPrompt.value; syncConfig(); };
+        const promptManualTag = el("span", "", "");
+        promptManualTag.style.cssText = "color:#fbbf24;font-weight:600;";
+        const btnRecompile = el("button", "h3a-btn amber", "↻ 重新编译");
+        btnRecompile.type = "button";
+        btnRecompile.title = "放弃手动修改，按当前预设与注入配置重新生成提示词";
+        btnRecompile.style.cssText = "padding:2px 6px;font-size:10px;";
+        const promptField = el("div", "h3a-field");
+        const promptLblRow = el("div", "h3a-lbl");
+        promptLblRow.append(el("span", "", "Compiled Prompt"), promptManualTag, btnRecompile);
+        promptField.append(promptLblRow, txtPrompt);
+        const setManualPrompt = (on) => {
+            manualPrompt = on;
+            promptManualTag.textContent = on ? "（手动编辑中，控件改动不会覆盖）" : "";
+            btnRecompile.style.display = on ? "" : "none";
+        };
+        btnRecompile.onclick = () => { setManualPrompt(false); compilePromptFromUI(true); statusTxt.textContent = "已按当前配置重新编译提示词。"; };
+        txtPrompt.oninput = () => {
+            cfg.prompt = txtPrompt.value;
+            if (!manualPrompt) setManualPrompt(true);
+            syncConfig();
+        };
+        setManualPrompt(false);
 
         const loopRow = el("div", "h3a-row");
         const chkLoopLock = mkChk("Loop Lock (Start == End Pose)", "loop_lock", () => compilePromptFromUI());
@@ -1326,12 +1592,14 @@ app.registerExtension({
         inpSeed.onchange = () => { cfg.seed = Number(inpSeed.value) || 0; syncConfig(); };
         const btnDice = el("button", "h3a-btn", "🎲 Random"); btnDice.type = "button";
         btnDice.onclick = () => { cfg.seed = Math.floor(Math.random() * 1e14); inpSeed.value = cfg.seed; syncConfig(); };
-        const btnLockSeed = el("button", `h3a-btn ${cfg.seed_locked ? "green" : ""}`, cfg.seed_locked ? "🔒 Fixed" : "🔓 Auto");
+        const btnLockSeed = el("button", `h3a-btn ${cfg.seed_locked ? "amber" : ""}`, cfg.seed_locked ? "🔒 Fixed" : "🔓 Auto");
         btnLockSeed.type = "button";
+        btnLockSeed.title = cfg.seed_locked ? "已锁定：每次生成都使用上方固定种子" : "自动：每次生成随机新种子";
         btnLockSeed.onclick = () => {
             cfg.seed_locked = !cfg.seed_locked;
             btnLockSeed.textContent = h3aT(cfg.seed_locked ? "🔒 Fixed" : "🔓 Auto");
-            btnLockSeed.classList.toggle("green", cfg.seed_locked);
+            btnLockSeed.classList.toggle("amber", cfg.seed_locked);
+            btnLockSeed.title = cfg.seed_locked ? "已锁定：每次生成都使用上方固定种子" : "自动：每次生成随机新种子";
             syncConfig();
         };
         seedRow.append(el("span", "", "Seed:"), inpSeed, btnDice, btnLockSeed);
@@ -1370,7 +1638,19 @@ app.registerExtension({
         detSampBody.append(sampGrid1, sampGrid2);
         detSamp.appendChild(detSampBody);
 
-        pGen.append(presetRow, presetRow2, queueWrap, injectGrid, mkField("Compiled Prompt", txtPrompt), loopRow, quickGrid, seedRow, detModels, detSamp);
+        const detAdvanced = el("details", "h3a-details");
+        detAdvanced.appendChild(el("summary", "", "⚙ 高级设置（模型 / 采样器 / 注意力，通常无需改动）"));
+        const detAdvancedBody = el("div", "h3a-details-body");
+        detAdvancedBody.append(detModels, detSamp);
+        detAdvanced.appendChild(detAdvancedBody);
+
+        // 三段式：每次都调（预设+注入）→ 偶尔调（分辨率/时长/种子）→ 几乎不动（高级设置）
+        const sectionCfg = el("div", "h3a-col");
+        sectionCfg.append(
+            el("div", "h3a-lbl", "── 生成参数 ──"),
+            quickGrid, seedRow,
+        );
+        pGen.append(presetRow, presetRow2, presetRow3, queueWrap, injectGrid, promptField, loopRow, sectionCfg, detAdvanced);
 
         // ================= TAB 2: MATTE =================
         const pMatte = panels.matte;
@@ -1432,37 +1712,42 @@ app.registerExtension({
         viewport.append(canvas, hud);
 
         const tBar = el("div", "h3a-row");
-        const btnPlay = el("button", "h3a-btn primary", "⏸"); btnPlay.type = "button";
-        const btnPrev = el("button", "h3a-btn", "◀"); btnPrev.type = "button";
-        const btnNext = el("button", "h3a-btn", "▶"); btnNext.type = "button";
+        const sep = () => { const s = el("span", "", ""); s.style.cssText = "width:1px;height:18px;background:#394257;margin:0 2px;"; return s; };
+        const btnPlay = el("button", "h3a-btn primary", "⏸"); btnPlay.type = "button"; btnPlay.title = "播放 / 暂停";
+        const btnPrev = el("button", "h3a-btn", "◀"); btnPrev.type = "button"; btnPrev.title = "上一帧";
+        const btnNext = el("button", "h3a-btn", "▶"); btnNext.type = "button"; btnNext.title = "下一帧";
         const selPlayMode = mkSelect([["selected", "Loop: Seq"], ["pingpong", "Ping-Pong"], ["all", "Loop: All"]], studio.playMode, (v) => { studio.playMode = v; studio.cursor = 0; });
+        selPlayMode.title = "播放范围：选中序列 / 往复 / 全部帧";
         selPlayMode.style.width = "auto";
         const inpFps = stopKeys(el("input", "h3a-inp")); inpFps.type = "number"; inpFps.value = cfg.fps; inpFps.style.width = "40px";
+        inpFps.title = "播放帧率";
         inpFps.onchange = () => { cfg.fps = Math.max(1, Math.min(60, Number(inpFps.value) || 12)); syncConfig(); };
         const selSeamBlend = mkSelect([["0", "Seam: 0f"], ["1", "Seam: 1f"], ["2", "Seam: 2f"]], String(cfg.seam_blend_frames), (v) => {
             cfg.seam_blend_frames = Number(v) || 0;
             if (selSeamBlendExp) selSeamBlendExp.value = String(cfg.seam_blend_frames);
             syncConfig();
         });
+        selSeamBlend.title = "循环接缝混合帧数";
         selSeamBlend.style.width = "auto";
-        const btnOnion = el("button", "h3a-btn", "🧅"); btnOnion.type = "button";
-        const btnGuides = el("button", "h3a-btn green", "┼"); btnGuides.type = "button";
+        const btnOnion = el("button", "h3a-btn", "🧅"); btnOnion.type = "button"; btnOnion.title = "洋葱皮：叠加前后帧";
+        const btnGuides = el("button", "h3a-btn green", "┼"); btnGuides.type = "button"; btnGuides.title = "辅助线：中轴与基线";
         const selViewBg = mkSelect([["checker", "Grid"], ["dark", "Dark"], ["light", "Light"], ["green", "Green"]], studio.bgView, (v) => {
             studio.bgView = v; viewport.style.background = bgStyles[v];
         });
+        selViewBg.title = "画布背景";
         selViewBg.style.width = "auto";
-        tBar.append(btnPlay, btnPrev, btnNext, selPlayMode, el("span", "", "FPS:"), inpFps, selSeamBlend, btnOnion, btnGuides, selViewBg);
+        tBar.append(btnPlay, btnPrev, btnNext, selPlayMode, el("span", "", "FPS:"), inpFps, sep(), selSeamBlend, btnOnion, btnGuides, selViewBg);
 
         const sBar = el("div", "h3a-row");
-        const btnAutoLoop = el("button", "h3a-btn primary", "✨ Auto Loop"); btnAutoLoop.type = "button";
-        const btnS1 = el("button", "h3a-btn", "1x"); btnS1.type = "button";
-        const btnS2 = el("button", "h3a-btn", "2x"); btnS2.type = "button";
-        const btnS3 = el("button", "h3a-btn", "3x"); btnS3.type = "button";
-        const btnRev = el("button", "h3a-btn", "⇄ Rev"); btnRev.type = "button";
-        const btnPing = el("button", "h3a-btn", "🔁 Ping"); btnPing.type = "button";
-        const btnAll = el("button", "h3a-btn", "All"); btnAll.type = "button";
-        const btnClr = el("button", "h3a-btn", "Clr"); btnClr.type = "button";
-        sBar.append(btnAutoLoop, btnS1, btnS2, btnS3, btnRev, btnPing, btnAll, btnClr);
+        const btnAutoLoop = el("button", "h3a-btn primary", "✨ Auto Loop"); btnAutoLoop.type = "button"; btnAutoLoop.title = "自动挑出首尾相接的帧组成循环";
+        const btnS1 = el("button", "h3a-btn", "1x"); btnS1.type = "button"; btnS1.title = "按 1 帧步长选帧";
+        const btnS2 = el("button", "h3a-btn", "2x"); btnS2.type = "button"; btnS2.title = "按 2 帧步长选帧";
+        const btnS3 = el("button", "h3a-btn", "3x"); btnS3.type = "button"; btnS3.title = "按 3 帧步长选帧";
+        const btnRev = el("button", "h3a-btn", "⇄ Rev"); btnRev.type = "button"; btnRev.title = "反转选中序列";
+        const btnPing = el("button", "h3a-btn", "🔁 Ping"); btnPing.type = "button"; btnPing.title = "生成往复序列（正放+倒放）";
+        const btnAll = el("button", "h3a-btn", "All"); btnAll.type = "button"; btnAll.title = "选中全部帧";
+        const btnClr = el("button", "h3a-btn", "Clr"); btnClr.type = "button"; btnClr.title = "清空选中序列";
+        sBar.append(btnAutoLoop, sep(), btnS1, btnS2, btnS3, sep(), btnRev, btnPing, btnAll, btnClr);
 
         const rawStrip = el("div", "h3a-strip"); rawStrip.style.minHeight = "64px";
         const detSeq = el("details", "h3a-details"); detSeq.open = true;
@@ -1470,16 +1755,16 @@ app.registerExtension({
         detSeq.appendChild(seqSummary);
         const detSeqBody = el("div", "h3a-details-body");
         const seqTools = el("div", "h3a-row");
-        const btnMvL = el("button", "h3a-btn", "◀ Mv"); btnMvL.type = "button";
-        const btnMvR = el("button", "h3a-btn", "Mv ▶"); btnMvR.type = "button";
-        const btnDup = el("button", "h3a-btn green", "+ Dup"); btnDup.type = "button";
-        const btnDrop = el("button", "h3a-btn danger", "✕ Drop"); btnDrop.type = "button";
-        const btnNxL = el("button", "h3a-btn", "←X"); btnNxL.type = "button";
-        const btnNxR = el("button", "h3a-btn", "X→"); btnNxR.type = "button";
-        const btnNyU = el("button", "h3a-btn", "↑Y"); btnNyU.type = "button";
-        const btnNyD = el("button", "h3a-btn", "Y↓"); btnNyD.type = "button";
-        const btnN0 = el("button", "h3a-btn", "0,0"); btnN0.type = "button";
-        seqTools.append(btnMvL, btnMvR, btnDup, btnDrop, btnNxL, btnNxR, btnNyU, btnNyD, btnN0);
+        const btnMvL = el("button", "h3a-btn", "◀ Mv"); btnMvL.type = "button"; btnMvL.title = "序列整体左移一帧";
+        const btnMvR = el("button", "h3a-btn", "Mv ▶"); btnMvR.type = "button"; btnMvR.title = "序列整体右移一帧";
+        const btnDup = el("button", "h3a-btn green", "+ Dup"); btnDup.type = "button"; btnDup.title = "复制当前帧到序列末尾";
+        const btnDrop = el("button", "h3a-btn danger", "✕ Drop"); btnDrop.type = "button"; btnDrop.title = "从序列中删除当前帧";
+        const btnNxL = el("button", "h3a-btn", "←X"); btnNxL.type = "button"; btnNxL.title = "当前帧水平偏移 -1 像素";
+        const btnNxR = el("button", "h3a-btn", "X→"); btnNxR.type = "button"; btnNxR.title = "当前帧水平偏移 +1 像素";
+        const btnNyU = el("button", "h3a-btn", "↑Y"); btnNyU.type = "button"; btnNyU.title = "当前帧垂直偏移 -1 像素";
+        const btnNyD = el("button", "h3a-btn", "Y↓"); btnNyD.type = "button"; btnNyD.title = "当前帧垂直偏移 +1 像素";
+        const btnN0 = el("button", "h3a-btn", "0,0"); btnN0.type = "button"; btnN0.title = "重置当前帧偏移为 0,0";
+        seqTools.append(btnMvL, btnMvR, sep(), btnDup, btnDrop, sep(), btnNxL, btnNxR, btnNyU, btnNyD, btnN0);
         const seqStrip = el("div", "h3a-strip"); seqStrip.style.minHeight = "48px";
         detSeqBody.append(seqTools, seqStrip);
         detSeq.appendChild(detSeqBody);
@@ -1640,7 +1925,7 @@ app.registerExtension({
             const selectedCategory = [...animationGroups].find(([, presets]) => presets.includes(cfg.prompt_preset))?.[0];
             if (selectedCategory) {
                 selCategory.value = selectedCategory;
-                selPreset._fill(animationGroups.get(selectedCategory).map((key) => [key, presetLabel(key)]), cfg.prompt_preset);
+                setPresetList(animationGroups.get(selectedCategory), cfg.prompt_preset);
             } else {
                 selPreset.value = cfg.prompt_preset;
             }
@@ -1653,12 +1938,13 @@ app.registerExtension({
             inpBuild.value = cfg.char_build;
             inpAge.value = cfg.char_age;
             txtPrompt.value = cfg.prompt;
+            setManualPrompt(false);
             inpW.value = cfg.width;
             inpH.value = cfg.height;
             inpDur.value = cfg.duration_sec;
             inpSeed.value = cfg.seed;
             btnLockSeed.textContent = h3aT(cfg.seed_locked ? "🔒 Fixed" : "🔓 Auto");
-            btnLockSeed.classList.toggle("green", cfg.seed_locked);
+            btnLockSeed.classList.toggle("amber", cfg.seed_locked);
             selMode.value = cfg.mode;
             selUnet.value = cfg.unet_name;
             selClip.value = cfg.clip_name;
@@ -1756,11 +2042,19 @@ app.registerExtension({
                 cats.get(category).push(key);
             });
             const selectedState = opts.animations[cfg.prompt_preset]?.state || [...stateGroups.keys()][0] || "";
-            selState._fill([...stateGroups.keys()], selectedState);
             animationGroups = stateGroups.get(selectedState) || new Map();
             const selectedCategory = opts.animations[cfg.prompt_preset]?.category || [...animationGroups.keys()][0] || "";
             selCategory._fill([...animationGroups.keys()], selectedCategory);
-            selPreset._fill((animationGroups.get(selectedCategory) || []).map((key) => [key, presetLabel(key)]), cfg.prompt_preset);
+            let presetList = (animationGroups.get(selectedCategory) || []).slice();
+            if ((cfg.preset_hidden || []).includes(cfg.prompt_preset)) {
+                presetList = presetList.filter((k) => !cfg.preset_hidden.includes(k));
+                if (presetList.length) {
+                    cfg.prompt_preset = presetList[0];
+                    applyActionTagFromPreset(cfg.prompt_preset);
+                }
+            }
+            setPresetList(presetList, cfg.prompt_preset);
+            renderRecent();
 
             if (!cfg.prompt) compilePromptFromUI();
             refreshUIFromConfig();
@@ -1782,7 +2076,7 @@ app.registerExtension({
                 items.forEach((it) => {
                     const card = el("div", "h3a-hist-card");
                     const img = el("img");
-                    img.src = buildViewerUrl({ filename: it.thumb_file, subfolder: "h3anim_history", type: "temp" });
+                    img.src = buildViewerUrl({ filename: it.thumb_file, subfolder: "H3Anim/history", type: "output" });
                     img.style.cssText = "width:52px;height:52px;object-fit:contain;background:#0a0c11;border-radius:4px;";
                     const info = el("div"); info.style.cssText = "flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;";
                     const title = el("div", "", `${it.asset_name} / ${it.action_tag}`);
@@ -2009,6 +2303,13 @@ app.registerExtension({
             if (Array.isArray(info.batch_items)) {
                 studio.batchItems = info.batch_items;
                 renderBatchList();
+                const donePresets = new Set(info.batch_items.map((it) => it && it.preset));
+                if (Array.isArray(cfg.batch_queue)) {
+                    cfg.batch_queue.forEach((it) => {
+                        if (donePresets.has(it && typeof it === "object" ? it.preset : it)) queueStatus.set(it, "done");
+                    });
+                    renderQueue();
+                }
             }
             const bust = info.cache_bust || Date.now();
             let loadedCnt = 0;
@@ -2036,6 +2337,16 @@ app.registerExtension({
         };
 
         ONE_NODES.set(String(node.id), (info) => loadPreviewInfo(info, true));
+        const failHook = () => {
+            let dirty = false;
+            if (Array.isArray(cfg.batch_queue)) {
+                cfg.batch_queue.forEach((it) => {
+                    if (queueStatus.get(it) === "running") { queueStatus.set(it, "failed"); dirty = true; }
+                });
+            }
+            if (dirty) renderQueue();
+        };
+        QUEUE_FAIL_HOOKS.add(failHook);
 
         btnPlay.onclick = () => { studio.playing = !studio.playing; btnPlay.textContent = studio.playing ? "⏸" : "▶"; };
         btnPrev.onclick = () => { studio.playing = false; btnPlay.textContent = "▶"; studio.cursor--; drawFrame(); };
@@ -2148,13 +2459,17 @@ app.registerExtension({
             }
             if (cfg.reroll_damage && cfg.prompt_preset) compilePromptFromUI();
             syncConfig();
+            if (Array.isArray(cfg.batch_queue) && cfg.batch_queue.length) {
+                cfg.batch_queue.forEach((it) => queueStatus.set(it, "running"));
+                renderQueue();
+            }
             app.queuePrompt(0, 1);
         };
         btnFootRun.onclick = runComfy;
         btnSyncComfy.onclick = () => { syncConfig(); app.queuePrompt(0, 1); };
 
         node.addDOMWidget("h3anim_ui", "custom", root, {
-            serialize: false, hideOnZoom: false, getMinHeight: () => 595,
+            serialize: false, hideOnZoom: false, getMinHeight: () => 420,
         });
         node.setSize([610, 725]);
 
@@ -2172,6 +2487,7 @@ app.registerExtension({
         node.onRemoved = function () {
             if (studio.rafId) cancelAnimationFrame(studio.rafId);
             ONE_NODES.delete(String(node.id));
+            QUEUE_FAIL_HOOKS.delete(failHook);
             if (origRemoved) origRemoved.apply(this, arguments);
         };
     },

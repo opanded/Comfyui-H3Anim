@@ -453,3 +453,182 @@ ComfyUI 重启 + 浏览器 Ctrl+F5。state 下拉按 animations 首现序，`Sol
 ①② 验收通过。③④⑤（Closeup 调角度 / 无裸态衣着 / 景别深化）按用户决定**暂不做**（收益不大）。
 备份：`presets.json.bak_solo`、`.bak_appeal`（回滚点）。生效：ComfyUI 启动 + 浏览器 Ctrl+F5。
 
+## 11. 实机典型测试（ComfyUI 启动 + 真实生成，全绿）
+
+> 启动 ComfyUI（`main.py --listen 0.0.0.0 --port 8188`，RTX 5090 / ComfyUI 0.46.0），对 ①② 各跑一条**真实 Ref2VA 生成**，验证新模板端到端可用。
+
+### 11.1 服务与 presets 加载
+- `/system_stats`：RTX 5090（34 GB）、ComfyUI 0.46.0。
+- `/object_info/H3AnimOneNode`：注册正常（required=`config_json`，optional=`ref_image_1..3`/`first_frame`/`last_frame`/`external_mask`）。
+- `/h3anim/options`（前端下拉数据源）：**335 animations**，`Solo`=10、`Appeal`=10，键名全对；state 首现序 `… Combo, Solo(⑲), Appeal(⑳)`；注入轴 `camera/style/backdrop/framing/shot_size` 齐全。
+
+### 11.2 典型生成（各 1 条，Ref2VA + turbo LoRA + 4 步）
+| 模板 | 状态 | 计时 | 输出 |
+|---|---|---|---|
+| `Appeal · Invitation - Slow Beckon` | **success ✅** | 62.5s（load 7.3 / cond 15.0 / sample 30.3 / vae 5.1 / matte 1.9） | `sheet_00062_.webp` 4040×3910 RGBA |
+| `Solo · Self-pleasure - Straddling` | **success ✅** | 46.7s（load 1.6 / cond 10.0 / sample 28.7 / vae 2.2 / matte 1.8） | `sheet_00063_.webp` 4020×3780 RGBA |
+
+- `/h3anim/history` 记录 `prompt_preset` 正确（`Appeal · Invitation - Slow Beckon` / `Solo · Self-pleasure - Straddling`），各 22 帧、seed 123456。
+- 预览帧 `temp/h3one_2/f_0000..png` 各 ~144 KB（真实渲染，非空白）。
+- 服务器日志**无 execution_error / Traceback**。
+
+### 11.3 结论
+①② 新模板在**实机**端到端生成通过：编译→采样→VAE→抠像→精灵表全链路正常，preset 名正确落入 history/计时日志。结合 §10 离线验收（下拉/中文/注入轴/零回归/JS≡Python），**①② 验收完成**。
+
+
+
+## 12. 中文 UI 全量验证（本次修改收尾）
+
+**指令**：这次修改显示在 UI 上的内容必须全部是中文。
+
+### 12.1 离线验证（h3_one.js 字典 × /h3anim/options）
+
+- 字典 `H3A_I18N` 共 **710 键，0 缺失**：335 条动画全键、2 个新状态、3 个新分类、20 条新预设标签、5 个注入轴标签、4 构图选项、4 景别选项全部有中文值。
+- 所有 UI 显示路径均经过 `h3aT`：`el()` 标签、`mkSelect` 选项、`mkField`/`mkChk`、队列 chips（`item.preset` 全键）、历史 `pLbl`。
+- 全文件字面量扫描：67 个 ASCII 候选全部非显示文本（CSS/颜色/符号/占位符/config 键）。
+- 39 个既有标签抽查（Load、Auto Border、稳定化模式、复选框等）全部已翻译。
+
+### 12.2 实机 DOM 验证（应用内浏览器，节点面板 247 个 h3a 元素）
+
+| 项目 | 结果 |
+| --- | --- |
+| 标签页 | ⚡ 生成 / ✂️ 抠像 / 🎞️ 工作室 / 📦 导出 / 🕘 历史 ✅ |
+| 一阶状态尾部 | …连携、**独自**（Solo）、**诱惑循环**（Appeal）✅ |
+| Solo 级联 | 分类「自慰」；预设 仰躺式/跪趴式/跨坐式/背向跨坐式/站姿位/侧躺式/坐姿/手部抽送/手部深掏/指尖绕弄 ✅ |
+| Appeal 级联 | 分类「弱点/邀请」；弱点预设 摇晃欲倒/跪姿瘫软/弯腰撑膝/沿墙滑落/反弓轻颤 ✅ |
+| 注入轴 | 镜头注入/风格注入/背景注入/构图注入/景别注入 ✅ |
+| 构图选项 | 自动（沿用当前）/侧面双人/背后环抱/正面双人 ✅ |
+| 景别选项 | 全身/中景/特写/下半身 ✅ |
+| H3 模式 | 参考生视频（Ref2VA）/图生视频（FL2VA）✅ |
+| 按钮/页脚 | 重新加载 JSON、加入标签组、全类入队、清空队列、随机、固定、自动循环、反转、往复、左移、右移、复制、删除；「就绪。▶ 生成 💾 导出」✅ |
+| Studio HUD | `接缝：X%`、帧号/游标均中文或数字 ✅ |
+
+### 12.3 保留英文的内容（均为数据/技术常量，非本次修改的 UI 字符串）
+
+- 模型文件名（125 个 `.safetensors` 等，来自服务器 object_info，须与磁盘文件名一致）。
+- 采样器 `res_multistep/euler/uni_pc/dpmpp_2m/LCM`、调度器 `simple/normal/karras/beta`、稀疏注意力 `sla/vsa/sol-attn`、`LoRA` 缩写、`rmbg3` 模型名——须与后端取值一致。
+
+### 12.4 结论
+
+本次修改（注册表注入轴 + ① Solo + ② Appeal + i18n）触及的全部 UI 字符串在字典与实机 DOM 双层验证下**均为中文，零遗漏，无需代码修改**。浏览器端生效需 Ctrl+F5 刷新以加载新版 `h3_one.js`。
+
+
+## 13. UI 交互优化（七项，实机验收通过）
+
+备份：`web/js/h3_one.js.bak_ui_v1`（改动前）。改动均为纯前端，未触碰 `h3_one_node.py` / `presets.json`。语法检查 `node --check` 通过；实机 DOM 258 元素渲染正常，无 h3_one.js 报错。
+
+| # | 改动 | 实现要点 | 验收 |
+| --- | --- | --- | --- |
+| ① | 队列升级为批量任务看板 | 每项加状态徽章（待生成/生成中/完成/失败）、拖拽排序；`runComfy` 置 running，`loadPreviewInfo` 按 `batch_items` 置 done，`execution_error` 置 failed；`QUEUE_FAIL_HOOKS` 随节点移除清理；队列说明标注"全队共用当前注入配置" | 加 2 项后 3 行，徽章「待生成」、可拖拽、↑↓✕ 中文 tooltip ✅ |
+| ② | Studio 图标按钮分组 + 中文 tooltip | 播放/循环/序列编辑三组，5 条分隔线；20+ 图标按钮逐个补 `title`；危险操作 ✕Drop 用 danger 色 | 53 按钮中 36 个带 tooltip，5 条分隔线 ✅ |
+| ③ | 预设搜索 + 最近使用 | 搜索框按中文名/英文名/全键过滤当前分类；最近使用 5 项持久化到 `cfg.recent_presets` 并一键回跳状态/分类 | 输入「缠卷」从 12 项过滤到 1 项；清空恢复 ✅ |
+| ④ | Generate 页三段式重排 | 每次都调（预设+搜索+最近+队列+注入+提示词）→ 偶尔调（分辨率/时长/seed）→ 几乎不动（高级设置details，默认折叠） | 高级设置标签「⚙ 高级设置…」渲染 ✅ |
+| ⑤ | 手改提示词不被静默覆盖 | `manualPrompt` 标志：手改 textarea 后，注入轴/循环开关等控件变化不再覆盖；切预设/分类/点「↻ 重新编译」才强制重编译；黄字提示 + 重新编译按钮 | 手改后改风格注入，提示词保持 `CUSTOM_KEEP_ME_999` ✅ |
+| ⑥ | 节点高度自适应 | `.h3a-root` 加 `overflow-y:auto` + 滚动条样式；`getMinHeight` 595→420，节点可拖拽高度 | root `overflow-y:auto`，实测节点可拖到 957px ✅ |
+| ⑦ | seed 锁语义修正 | 锁定态由绿色（易误解为"启用"）改琥珀色，图标+中文 tooltip 明确"固定种子/随机种子" | 锁定态 `h3a-btn amber`，文案「已锁定：每次生成都使用上方固定种子」✅ |
+
+新增 UI 字符串均为中文，`h3aT` 原样透传；复用的英文按钮文本（Compiled Prompt / State / Category / Reload JSON 等）均在 713 键字典中。浏览器需 Ctrl+F5 生效。
+
+
+## 14. 状态下拉 / 预设下拉：自定义排序 + 星标
+
+备份：`web/js/h3_one.js.bak_ui_v2`。纯前端改动，未触碰 Python/presets.json。语法 `node --check` 通过，实机无 h3_one.js 报错。
+
+### 14.1 功能
+两个下拉（一阶状态、动作预设）各加一排控件：
+
+| 控件 | 作用 | 持久化字段 |
+| --- | --- | --- |
+| ↑ | 当前项上移一位 | `state_order` / `preset_order`（数组） |
+| ↓ | 当前项下移一位 | 同上 |
+| ☆ / ★ | 星标收藏当前项，选项标签显示 `★ 前缀` | `state_stars` / `preset_stars`（数组） |
+| ★仅 | 仅显示星标项（按钮变绿表示开启） | `state_star_only` / `preset_star_only`（布尔） |
+
+### 14.2 实现
+- 新增通用组件 `mkRankedSelect({getList,getCurrent,onChange,orderArr,starsArr,starOnlyKey,filterFn})`：内部维护显示顺序（用户顺序 + 未列出项按原序）、星标前缀、仅★过滤，并与既有搜索框 `filterFn` 叠加。
+- 状态下拉改为 ranked 版；`getCurrent` 从当前预设推导 state。预设下拉改为 ranked 版，`getList` 读 `currentPresetList`，`setPresetList(list,cur)` 统一更新并刷新两个下拉。
+- 星标前缀在 `h3aT` 翻译**之后**拼接，保证「★ 深喉」而非「★ Deep Throat」。
+- 三处 `_fill` 调用点（recent 回跳 / refreshUIFromConfig / populateOptions）统一改为 `setPresetList`。
+
+### 14.3 实机验收
+- 状态：↑ 把「破衣二级」从第 3 移到第 2，选中项保持；☆ 显示「★ 破衣二级」；★仅 只剩 1 项且按钮变绿；关闭恢复 21 项。
+- 预设：↑ 排序生效；☆ 显示「★ 深喉」（中文前缀正确）；★仅 只剩「★ 深喉」；**仅★ + 搜索"深喉"**正确叠加仍显示该项。
+- 持久化：`state_order`（Torn L2 排到 L1 前）、`state_stars=["Torn L2"]` 同时写入 `config_json` widget 与 `serialize().h3anim_saved_cfg`，保存工作流后保留。
+
+
+## 15. 状态/预设下拉：删除（隐藏）与恢复
+
+备份：`web/js/h3_one.js.bak_ui_v2`（与 §14 同一份，本次在其上继续）。纯前端改动，语法 `node --check` 通过，实机无 h3_one.js 报错（仅既有 404 资源）。
+
+### 15.1 功能
+两个下拉的按钮列追加：
+
+| 控件 | 作用 | 持久化字段 |
+| --- | --- | --- |
+| ✕ | 从列表删除当前项（隐藏，不删 presets.json 模板） | `state_hidden` / `preset_hidden`（数组） |
+| ↺ | 恢复全部已删除项 | 清空上述数组 |
+
+### 15.2 行为
+- 删除项时同时从星标数组移除，避免「仅★」下残留。
+- 删除当前选中项后自动切到首项并触发级联（`onChange`），编译提示词随新预设重算。
+- 删除/隐藏只影响下拉可见性，源数据 `presets.json` 不变；工作流重载后隐藏项仍保留。
+
+### 15.3 实机验收
+- 预设：删除「深喉」6→5 项、恢复→6 项 ✅；删除当前项后选中自动切到「按头深掏」且 `cfg.prompt_preset` 同步、提示词重编译 ✅
+- 状态：删除「强制口交」21→20 项、自动切到「衣服正常」✅
+- 持久化：`preset_hidden=["Oral Forced · Uncle - Deep Throat"]`、`state_hidden=["Oral Forced"]` 同时写入 widget 与 `serialize().h3anim_saved_cfg` ✅
+
+
+## 16. 修复：连续删除后下拉不再更新 / 选中与配置脱节
+
+用户反馈「删了几个之后下拉列表就不更新了」。定位到三处根因，全部修复（纯前端）。
+
+### 16.1 根因与修复
+1. **状态/分类切换未更新预设数据源**：`stateRanked.onChange` 与 `selCategory.onChange` 只调 `presetRanked.refresh()`，但没把 `currentPresetList` 换成新分类的预设 → 切状态后预设列表仍是旧的。修复：两处都先 `currentPresetList = presets.slice()` 再 refresh。
+2. **删除当前项时配置未先同步**：`btnDel` 先 `refresh()` 再 `onChange(next)`，而 `getCurrent()` 仍指向被隐藏项，refresh 把选中切到首项但 `cfg.prompt_preset` 没更新 → 下拉与配置脱节。修复：删除当前项时先把 `cfg.prompt_preset` 设为可见首项、`applyActionTagFromPreset`，再 refresh + onChange。
+3. **切回状态时用旧名匹配到被隐藏项**：状态 onChange 的 `keep` 从完整 presets（含 hidden）里按 `prevAction` 找，可能选中已隐藏项。修复：presets 先按 `preset_hidden` 过滤；分类 onChange 同样过滤；最近使用按钮也过滤 hidden；`populateOptions` 里若当前预设被隐藏则切到可见首项。
+
+### 16.2 实机验收
+- Appeal 分类连续删 4 项：count 5→4→3→2→1，每步 `cfg.prompt_preset` 与下拉选中完全一致且选中项始终在列表中 ✅
+- 切到 Solo：预设恢复 10 项、选中切「仰躺式」并同步 ✅；切回 Appeal：1 项（4 项仍隐藏）、选中「反弓轻颤」并同步 ✅
+- 模拟工作流重载（`node.onConfigure` 恢复配置）：隐藏 4 项保留、选中「反弓轻颤」与 cfg 一致、可见 1 项 ✅
+- 语法 `node --check` 通过；控制台无 h3_one.js 报错 ✅
+
+
+## 17. 修复：生成历史太少（temp 被清空 + 上限 12）
+
+用户反馈「最近生成的历史有点太少了」。
+
+### 17.1 根因
+1. **历史存在 temp/，每次重启被清空**：ComfyUI 资产生命周期（`app/assets/lifecycle.py` 的 `cleanup_temp_filesystem`）在启动和关闭时都 rmtree 整个 temp 目录，而 `_history_dir()` 原来指向 `temp/h3anim_history` → 服务器每重启一次，历史全部丢失。
+2. **上限太低**：`_MAX_HISTORY = 12`。
+
+### 17.2 修复（3 处路径 + 1 处上限）
+- `h3_one_node.py` `_history_dir()`：`temp/h3anim_history` → `output/H3Anim/history`（持久，经 `/view?type=output` 服务）
+- `h3_one_node.py` `_save_to_history`：`preview_frames` 的 subfolder/type → `H3Anim/history/<hid>` / `output`
+- `h3_one.js` 历史缩略图：`buildViewerUrl` subfolder/type → `H3Anim/history` / `output`
+- `h3_one_node.py` `_MAX_HISTORY`：12 → 40（每条约 237MB，40 条 ≈ 9.5GB，D 盘余量 171GB）
+
+旧数据迁移：temp 里现存 4 条整体 move 到 `output/H3Anim/history`，index.json 的 preview_frames subfolder/type 同步改写。
+
+### 17.3 实机验收（服务器已重启：PID 28168 → 1224）
+- 重启后 `/h3anim/history` 返回 4 条迁移条目；缩略图与预览帧 `/view?type=output` 均 200
+- 端到端生成（43s）：新条目落盘 `output/H3Anim/history/<hid>`，raw.pt/matted.pt/22 帧预览齐全，`/view` 200，temp 未重建
+- 浏览器历史标签：5 张卡片缩略图全部加载；「加载」按钮回读迁移条目 → 112/112 预览帧从 output 目录加载成功
+- `node --check` + `py_compile` 通过；控制台无相关报错
+
+## 18. 手动 prompt 回归修复 + 历史列表 dropped 诊断
+
+sprite-stacking 整合评估（见 `H3Anim_sprite-stacking_评估.md`）期间落地的两处小修复。
+
+### 18.1 `_generate_pipeline` 手动 prompt 回归
+
+- **现象**：pipeline 对每个 queue item 无条件 `item_cfg["prompt"] = ""`——选中 preset 上手动编译的 prompt 被丢弃，所有 item 都从模板重编译。PoC-2b 的单视角手动 prompt 生成路径被它挡住。
+- **修复**：仅当 `len(queue) > 1`（批量）或 `item["preset"] != cfg.get("prompt_preset")`（batch_queue 条目指向别的 preset）时清空；单条目且 preset 一致时保留手动 prompt。
+- **位置**：`h3_one_node.py` `_generate_pipeline`（~L1224）
+
+### 18.2 `list_history` dropped 诊断
+
+- **背景**：PoC-3 窗口期 `bobbing` / `topdown_probe` 两条历史条目消失——文件夹被外部删除（绕过回收站，原因不明），`list_history` 的文件夹存在性过滤在下次 list 时静默剪掉索引条目。影响限于 2 条可复现 PoC 条目。
+- **修复**：`len(valid) != len(items)` 时打印被剪的 id：`[H3Anim] history: dropped N entries with missing folders: [...]`，让静默剪枝可观察。
+- **位置**：`h3_one_node.py` `list_history`（~L263）
