@@ -1,3 +1,18 @@
+# H3Anim (maintained fork)
+
+Maintained fork of [Ercelcan/Comfyui-H3Anim](https://github.com/Ercelcan/Comfyui-H3Anim). This fork adds several improvements on top of upstream; see below. The upstream README follows after this section.
+
+## What this fork changes
+
+- **Injection registry**: camera angle, framing, and shot-size are pluggable prompt-injection axes (in presets.json → injections), no longer hardcoded; presets for them live in cameras / ramings / shot_sizes.
+- **RMBG3 matting backend**: optional alpha-matte background removal via Fibo 2.0 (int8 convrot) when the model files are present, alongside the keyer, external mask, and model-based backends.
+- **Persistent model cache**: CLIP / VAE / background-removal / RMBG3 models stay loaded across runs.
+- **Persistent history**: generation history survives ComfyUI restarts (stored under output/H3Anim/history/), capacity raised 12 → 40.
+- **Studio UI**: every dropdown (states, presets) supports manual reordering (↑↓), starring, star-only filtering, hiding, and a recent-used list; layout is grouped into three collapsible sections.
+- **Batch prompt fix**: batch queue items compile their own preset template instead of leaking the selected manual prompt across presets.
+- **Pruned presets**: ships the generic game-action template set (Normal / Torn L1–L3 / Switch / Charm / Form / Mantle states, 235 animation presets). Project-specific template packs are intentionally excluded from this repository.
+
+---
 # H3Anim for ComfyUI
 
 H3Anim is a ComfyUI custom node for generating short character animations with MiniMax H3 and turning them into transparent, aligned animation frames and game-ready sprite sheets.

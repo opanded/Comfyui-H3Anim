@@ -6,3 +6,9 @@ venv/
 Thumbs.db
 # local backup artifacts (rollback points preserved in git history)
 *.bak*
+
+# project-private local files (not for the public release)
+presets.json.bak_project
+analysis/
+Animationstest/
+index.html
