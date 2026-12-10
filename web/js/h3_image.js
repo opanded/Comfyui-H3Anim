@@ -133,6 +133,7 @@ app.registerExtension({
             edge_softness: Number(saved.edge_softness ?? 0.06),
             spill_suppression: Number(saved.spill_suppression ?? 0.65),
             image_pack_sheet: Boolean(saved.image_pack_sheet),
+            game_coexist: Boolean(saved.game_coexist),
             sheet_columns: Number(saved.sheet_columns ?? 4),
             seed: Number(saved.seed ?? 123456),
         };
@@ -203,6 +204,15 @@ app.registerExtension({
             packRow.appendChild(chk);
             mt.appendChild(packRow);
             mkNumber(mt, "Sheet columns", cfg.sheet_columns, 1, setNum("sheet_columns", 1, 16));
+            const coexistRow2 = el("div", "h3img-row");
+            coexistRow2.appendChild(el("label", "", "游戏共存"));
+            const chkCo = document.createElement("input");
+            chkCo.type = "checkbox"; chkCo.checked = cfg.game_coexist;
+            chkCo.addEventListener("change", () => { cfg.game_coexist = chkCo.checked; save(); });
+            coexistRow2.appendChild(chkCo);
+            mt.appendChild(coexistRow2);
+            mt.appendChild(el("div", "h3img-note",
+                "勾选后每次生成完自动卸载全部模型，把显存还给游戏（下次生成重新加载）。建议配合 --reserve-vram 8 启动。"));
 
             const conn = section(root, "Connect", false);
             conn.appendChild(el("div", "h3img-note",

@@ -1,8 +1,10 @@
+import torch
 from aiohttp import web
 from server import PromptServer
 
 from .h3_one_node import (
     H3AnimOneNode,
+    _release_all_models,
     clear_history,
     compute_best_loop_indices,
     delete_history_item,
@@ -34,6 +36,34 @@ __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
 @PromptServer.instance.routes.get("/h3anim/options")
 async def h3anim_get_options(request):
     return web.json_response({"ok": True, **get_image_options()})
+
+
+@PromptServer.instance.routes.get("/h3anim/vram")
+async def h3anim_vram_status(request):
+    """Current VRAM headroom + whether --reserve-vram is active on this server."""
+    try:
+        free_b, total_b = torch.cuda.mem_get_info()
+        reserve = getattr(getattr(__import__("comfy.cli_args", fromlist=["args"]), "args", None), "reserve_vram", None)
+        return web.json_response({
+            "ok": True,
+            "free_gb": round(free_b / 2**30, 1),
+            "total_gb": round(total_b / 2**30, 1),
+            "reserve_vram_gb": reserve,
+            "game_coexist_hint": reserve is None,
+        })
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.post("/h3anim/vram_release")
+async def h3anim_vram_release(request):
+    """Manual 'give VRAM back to the game' button."""
+    try:
+        _release_all_models()
+        free_b, total_b = torch.cuda.mem_get_info()
+        return web.json_response({"ok": True, "free_gb": round(free_b / 2**30, 1)})
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
 
 @PromptServer.instance.routes.get("/h3anim/history")

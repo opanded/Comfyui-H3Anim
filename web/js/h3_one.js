@@ -907,6 +907,7 @@ app.registerExtension({
             sampler_name: saved.sampler_name || "res_multistep",
             scheduler: saved.scheduler || "simple",
             sparse_attention: saved.sparse_attention || "sla",
+    game_coexist: Boolean(saved.game_coexist),
             sparse_keep_percent: Number(saved.sparse_keep_percent ?? 10.0),
             seed: Number(saved.seed ?? 123456),
             seed_locked: saved.seed_locked !== false,
@@ -1638,10 +1639,37 @@ app.registerExtension({
         detSampBody.append(sampGrid1, sampGrid2);
         detSamp.appendChild(detSampBody);
 
+        // 游戏共存模式：队列结束自动卸载全部模型，把显存还给游戏
+        const detCoexist = el("details", "h3a-details");
+        detCoexist.appendChild(el("summary", "", "🎮 游戏共存（边玩边生成）"));
+        const coexistBody = el("div", "h3a-details-body");
+        const coexistRow = el("div", "h3a-grid2");
+        const chkCoexist = document.createElement("input");
+        chkCoexist.type = "checkbox"; chkCoexist.checked = cfg.game_coexist;
+        chkCoexist.onchange = () => { cfg.game_coexist = chkCoexist.checked; syncConfig(); };
+        coexistRow.append(mkField("生成完自动卸载模型", chkCoexist));
+        const btnRelease = el("button", "h3a-btn", "立即释放显存");
+        btnRelease.type = "button";
+        btnRelease.onclick = async () => {
+            btnRelease.disabled = true; btnRelease.textContent = "释放中…";
+            try {
+                const res = await fetch("/h3anim/vram_release", { method: "POST" });
+                const j = await res.json();
+                btnRelease.textContent = j.ok ? `已释放（空闲 ${j.free_gb}GB）` : "失败";
+            } catch { btnRelease.textContent = "失败"; }
+            setTimeout(() => { btnRelease.disabled = false; btnRelease.textContent = "立即释放显存"; }, 2500);
+        };
+        coexistRow.append(mkField("手动释放", btnRelease));
+        const vramNote = el("div", "h3a-note",
+            "共存建议：UNET 换 nvfp4 版、CLIP 换 qwen3vl_8b、分辨率 ≤480、时长 1s；" +
+            "并以 --reserve-vram 8 启动 ComfyUI 给游戏预留显存。勾选后每次生成完自动卸载全部模型（下次生成会重新加载，首张略慢）。");
+        coexistBody.append(coexistRow, vramNote);
+        detCoexist.appendChild(coexistBody);
+
         const detAdvanced = el("details", "h3a-details");
         detAdvanced.appendChild(el("summary", "", "⚙ 高级设置（模型 / 采样器 / 注意力，通常无需改动）"));
         const detAdvancedBody = el("div", "h3a-details-body");
-        detAdvancedBody.append(detModels, detSamp);
+        detAdvancedBody.append(detModels, detSamp, detCoexist);
         detAdvanced.appendChild(detAdvancedBody);
 
         // 三段式：每次都调（预设+注入）→ 偶尔调（分辨率/时长/种子）→ 几乎不动（高级设置）

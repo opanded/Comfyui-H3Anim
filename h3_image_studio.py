@@ -153,6 +153,12 @@ class H3AnimImageStudio:
         _run_matting_and_thumbs(nid, images_out, matte_cfg, external_mask=external_mask)
         matted = _normalize_rgba(_STUDIO_RGBA_CACHE.get(nid, images_out))
 
+        # Game-coexist mode: unload everything right after this run.
+        if bool(cfg.get("game_coexist", False)):
+            from .h3_one_node import _release_all_models
+            _MODEL_CACHE.pop("image_model", None)
+            _release_all_models()
+
         # Optional sprite packing of the stills (single sheet, one column per image).
         sheet = None
         atlas_list = []

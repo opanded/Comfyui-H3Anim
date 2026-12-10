@@ -334,11 +334,40 @@ def load_history_into_node(node_id: str, history_id: str, cfg: dict) -> dict:
     }
 
 
+_LOCAL_PRESETS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.local.json")
+
+
+def _load_local_overlay() -> dict:
+    """Project-private preset overlay (gitignored): adult/project-specific
+    categories and the partners axis. Merged over the release presets."""
+    try:
+        with open(_LOCAL_PRESETS_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def load_presets_bundle() -> dict:
     try:
         with open(_PRESETS_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict) and "animations" in data:
+            overlay = _load_local_overlay()
+            if overlay:
+                for key in ("animations", "styles", "backdrops", "cameras",
+                            "partners", "damage_variants", "framings", "shot_sizes"):
+                    extra = overlay.get(key)
+                    if isinstance(extra, dict) and extra:
+                        merged = dict(data.get(key) or {})
+                        merged.update(extra)
+                        data[key] = merged
+                local_inj = overlay.get("injections")
+                if isinstance(local_inj, list) and local_inj:
+                    known = {i.get("key") for i in data.get("injections", []) if isinstance(i, dict)}
+                    data["injections"] = list(data.get("injections", [])) + [
+                        i for i in local_inj if isinstance(i, dict) and i.get("key") not in known
+                    ]
             return data
     except Exception:
         pass
@@ -944,6 +973,34 @@ def _release_clip():
     mm.soft_empty_cache()
 
 
+def _release_all_models():
+    """Unload every cached model (UNET/CLIP/VAE/bg/RMBG3/image) and clear caches.
+
+    Used by game-coexist mode: after a generation batch finishes, hand all VRAM
+    back to the game instead of keeping weights resident.
+    """
+    released = []
+    for key in ("clip", "vae", "bg", "rmbg3", "image_model"):
+        cached = _MODEL_CACHE.pop(key, None)
+        if cached is None:
+            continue
+        obj = cached[-1] if key != "image_model" else cached[1]
+        try:
+            patcher = getattr(obj, "patcher", None)
+            if patcher is not None:
+                mm.unload_model_and_clones(patcher)
+            elif hasattr(obj, "model") and hasattr(getattr(obj, "model", None), "patcher"):
+                mm.unload_model_and_clones(obj.model.patcher)
+            released.append(key)
+        except Exception:
+            released.append(f"{key}?")
+    # any remaining resident weights (base UNET clones, samplers' leftovers)
+    mm.unload_all_models()
+    mm.soft_empty_cache()
+    if released:
+        print(f"[H3Anim] game-coexist: released models ({', '.join(released)}); VRAM returned")
+
+
 def _encode_one(nid, cfg, opts, bundle, ref_image_1, ref_image_2, ref_image_3,
                 first_frame, last_frame, external_mask, model_cache):
     t_all = time.perf_counter()
@@ -1287,6 +1344,12 @@ def _generate_pipeline(queue, nid, cfg, pack_cfg, opts, bundle, ref_image_1, ref
             job["prompt_preset"], job["final_prompt"], job["seed"],
             job["is_new"], external_mask, job["gen_parts"], job["t_all"],
         )
+    # Game-coexist mode: drop all resident weights as soon as the batch is done,
+    # so the GPU is free between runs (models reload on the next run).
+    if cfg.get("game_coexist", False):
+        model_cache.clear()
+        _RAW_VIDEO_CACHE.clear()
+        _release_all_models()
     return [results[i] for i in range(len(queue))]
 
 
