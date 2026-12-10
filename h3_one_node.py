@@ -236,12 +236,20 @@ def _save_to_history(raw_images: torch.Tensor, matted_rgba: torch.Tensor, meta: 
         "thumb_scale": scale,
         "thumb_file": thumb_name,
         "preview_frames": stored_previews,
+        "starred": False,
     }
     items.insert(0, entry)
 
-    # Prune old history entries
+    # Prune old history entries — starred items are protected
     while len(items) > _MAX_HISTORY:
-        old = items.pop()
+        victim_idx = None
+        for i in range(len(items) - 1, -1, -1):
+            if not items[i].get("starred"):
+                victim_idx = i
+                break
+        if victim_idx is None:
+            break  # everything starred: keep all
+        old = items.pop(victim_idx)
         old_folder = os.path.join(hdir, old.get("id", ""))
         if os.path.isdir(old_folder):
             shutil.rmtree(old_folder, ignore_errors=True)
@@ -268,6 +276,19 @@ def list_history() -> list[dict]:
     return valid
 
 
+def toggle_history_star(history_id: str, starred: bool | None = None) -> dict:
+    """Star/unstar a history entry. starred=None flips the current value."""
+    items = _read_history_index()
+    entry = next((it for it in items if it.get("id") == history_id), None)
+    if not entry:
+        raise ValueError("History entry not found.")
+    entry["starred"] = (not entry.get("starred")) if starred is None else bool(starred)
+    # starred items float to the top (stable: keep relative order otherwise)
+    items.sort(key=lambda it: 0 if it.get("starred") else 1)
+    _write_history_index(items)
+    return {"id": history_id, "starred": entry["starred"]}
+
+
 def delete_history_item(history_id: str):
     hdir = _history_dir()
     items = _read_history_index()
@@ -288,9 +309,27 @@ def delete_history_item(history_id: str):
     _write_history_index(kept)
 
 
-def clear_history():
+def clear_history(keep_starred: bool = False):
+    if not keep_starred:
+        for it in _read_history_index():
+            delete_history_item(it.get("id", ""))
+        return
+    hdir = _history_dir()
+    kept = []
     for it in _read_history_index():
-        delete_history_item(it.get("id", ""))
+        if it.get("starred"):
+            kept.append(it)
+            continue
+        old_folder = os.path.join(hdir, it.get("id", ""))
+        if os.path.isdir(old_folder):
+            shutil.rmtree(old_folder, ignore_errors=True)
+        old_th = os.path.join(hdir, it.get("thumb_file", ""))
+        if os.path.isfile(old_th):
+            try:
+                os.remove(old_th)
+            except OSError:
+                pass
+    _write_history_index(kept)
 
 
 def load_history_into_node(node_id: str, history_id: str, cfg: dict) -> dict:

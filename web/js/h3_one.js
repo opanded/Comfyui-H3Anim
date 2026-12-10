@@ -1952,8 +1952,19 @@ app.registerExtension({
         const pHistory = panels.history;
         const histTop = el("div", "h3a-row"); histTop.style.justifyContent = "space-between";
         const btnHistRefresh = el("button", "h3a-btn", "🔄 Refresh"); btnHistRefresh.type = "button";
-        const btnHistClear = el("button", "h3a-btn danger", "🗑 Clear All History"); btnHistClear.type = "button";
-        const histTopR = el("div", "h3a-row"); histTopR.append(btnHistRefresh, btnHistClear);
+        let histStarOnly = false;
+        const btnHistStarOnly = el("button", "h3a-btn", "☆ 仅★"); btnHistStarOnly.type = "button";
+        btnHistStarOnly.title = "只显示标星记录";
+        btnHistStarOnly.onclick = () => {
+            histStarOnly = !histStarOnly;
+            btnHistStarOnly.textContent = histStarOnly ? "★ 仅★" : "☆ 仅★";
+            btnHistStarOnly.style.color = histStarOnly ? "#eab308" : "";
+            btnHistStarOnly.style.borderColor = histStarOnly ? "#eab308" : "";
+            refreshHistoryList();
+        };
+        const btnHistClear = el("button", "h3a-btn danger", "🗑 清全部"); btnHistClear.type = "button";
+        btnHistClear.title = "清空历史（标星记录保留）";
+        const histTopR = el("div", "h3a-row"); histTopR.append(btnHistStarOnly, btnHistRefresh, btnHistClear);
         histTop.append(el("span", "", "Recent Generations"), histTopR);
         const histList = el("div", "h3a-hist-list");
         pHistory.append(histTop, histList);
@@ -2126,14 +2137,16 @@ app.registerExtension({
             try {
                 const r = await api.fetchApi("/h3anim/history");
                 const d = await r.json();
-                const items = d.items || [];
+                let items = d.items || [];
+                if (histStarOnly) items = items.filter((it) => it.starred);
                 histList.innerHTML = "";
                 if (!items.length) {
-                    histList.innerHTML = "<div style='color:#64748b;padding:12px;text-align:center;'>磁盘上未找到缓存的生成记录。</div>";
+                    histList.innerHTML = `<div style='color:#64748b;padding:12px;text-align:center;'>${histStarOnly ? "没有标星的生成记录（☆ 点卡片上的星标收藏）" : "磁盘上未找到缓存的生成记录。"}</div>`;
                     return;
                 }
                 items.forEach((it) => {
                     const card = el("div", "h3a-hist-card");
+                    card.style.cssText = it.starred ? "border-color:#eab308;background:#1a1c14;" : "";
                     const img = el("img");
                     img.src = buildViewerUrl({ filename: it.thumb_file, subfolder: "H3Anim/history", type: "output" });
                     img.style.cssText = "width:52px;height:52px;object-fit:contain;background:#0a0c11;border-radius:4px;";
@@ -2168,6 +2181,16 @@ app.registerExtension({
                             statusTxt.textContent = `历史记录加载错误：${res.error}`;
                         }
                     };
+                    const btnStar = el("button", "h3a-btn", it.starred ? "★" : "☆"); btnStar.type = "button";
+                    btnStar.title = it.starred ? "取消标星" : "标星收藏（不会被自动清理）";
+                    if (it.starred) { btnStar.style.color = "#eab308"; btnStar.style.borderColor = "#eab308"; }
+                    btnStar.onclick = async () => {
+                        await api.fetchApi("/h3anim/history_star", {
+                            method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ history_id: it.id }),
+                        });
+                        refreshHistoryList();
+                    };
                     const btnDelH = el("button", "h3a-btn danger", "✕"); btnDelH.type = "button";
                     btnDelH.onclick = async () => {
                         await api.fetchApi("/h3anim/history_delete", {
@@ -2176,7 +2199,7 @@ app.registerExtension({
                         });
                         refreshHistoryList();
                     };
-                    card.append(img, info, btnLoad, btnDelH);
+                    card.append(img, info, btnStar, btnLoad, btnDelH);
                     histList.appendChild(card);
                 });
             } catch (e) {

@@ -15,6 +15,7 @@ from .h3_one_node import (
     list_history,
     load_history_into_node,
     rematte_from_cache,
+    toggle_history_star,
 )
 from .h3_image_studio import H3AnimImageStudio, get_image_options
 
@@ -85,13 +86,26 @@ async def h3anim_history_load(request):
         return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
 
+@PromptServer.instance.routes.post("/h3anim/history_star")
+async def h3anim_history_star(request):
+    try:
+        data = await request.json()
+        res = toggle_history_star(
+            history_id=str(data.get("history_id", "")),
+            starred=data.get("starred"),
+        )
+        return web.json_response({"ok": True, **res})
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
 @PromptServer.instance.routes.post("/h3anim/history_delete")
 async def h3anim_history_delete(request):
     try:
         data = await request.json()
         hid = str(data.get("history_id", ""))
         if hid == "__ALL__":
-            clear_history()
+            clear_history(keep_starred=True)
         else:
             delete_history_item(hid)
         return web.json_response({"ok": True, "items": list_history()})
