@@ -791,6 +791,17 @@ function injectStyles() {
             display: flex; gap: 8px; align-items: center; padding: 5px;
             background: #141925; border: 1px solid #2b3449; border-radius: 5px;
         }
+        .h3a-hist-grid {
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+            gap: 8px; max-height: 410px; overflow-y: auto; overflow-x: hidden;
+            padding: 6px; background: #0a0c11; border-radius: 5px; border: 1px solid #232836;
+            align-content: start;
+        }
+        .h3a-hist-grid::-webkit-scrollbar { width: 8px; }
+        .h3a-hist-grid::-webkit-scrollbar-thumb { background: #394257; border-radius: 4px; }
+        .h3a-hist-cell {
+            flex-direction: column; align-items: stretch; gap: 5px; padding: 6px;
+        }
         .h3a-range { width: 100%; accent-color: #60a5fa; cursor: pointer; }
     `;
     document.head.appendChild(style);
@@ -1996,24 +2007,120 @@ app.registerExtension({
 
         // ================= TAB 5: HISTORY =================
         const pHistory = panels.history;
+        // ===== History 面板：过滤 / 方格-列表 / 批量 / 翻页 =====
+        let histFilter = "all";        // "all" | "star_only" | "hide_star"
+        let histLayout = "grid";       // "grid" | "list"
+        let histPage = 0;
+        let histPageSize = 12;
+        const histSel = new Set();     // 批量选择的 history id
+        let histAllItems = [];         // 当前过滤后的全部条目
+
         const histTop = el("div", "h3a-row"); histTop.style.justifyContent = "space-between";
-        const btnHistRefresh = el("button", "h3a-btn", "🔄 Refresh"); btnHistRefresh.type = "button";
-        let histStarOnly = false;
-        const btnHistStarOnly = el("button", "h3a-btn", "☆ 仅★"); btnHistStarOnly.type = "button";
-        btnHistStarOnly.title = "只显示标星记录";
-        btnHistStarOnly.onclick = () => {
-            histStarOnly = !histStarOnly;
-            btnHistStarOnly.textContent = histStarOnly ? "★ 仅★" : "☆ 仅★";
-            btnHistStarOnly.style.color = histStarOnly ? "#eab308" : "";
-            btnHistStarOnly.style.borderColor = histStarOnly ? "#eab308" : "";
-            refreshHistoryList();
+        const filtRow = el("div", "h3a-row");
+        const btnFAll = el("button", "h3a-btn", "全部"); btnFAll.type = "button"; btnFAll.title = "显示全部记录";
+        const btnFStar = el("button", "h3a-btn", "☆ 仅★"); btnFStar.type = "button"; btnFStar.title = "只显示标星（收藏）记录";
+        const btnFHideStar = el("button", "h3a-btn", "★ 隐藏★"); btnFHideStar.type = "button"; btnFHideStar.title = "隐藏标星记录，只看普通记录";
+        const btnGrid = el("button", "h3a-btn", "▦ 方格"); btnGrid.type = "button"; btnGrid.title = "方格瀑布展示";
+        const btnList = el("button", "h3a-btn", "☰ 列表"); btnList.type = "button"; btnList.title = "单列列表展示";
+        const markOn = (b) => { b.style.color = "#eab308"; b.style.borderColor = "#eab308"; };
+        const markOff = (b) => { b.style.color = ""; b.style.borderColor = ""; };
+        const renderHistToggles = () => {
+            const fmap = { all: btnFAll, star_only: btnFStar, hide_star: btnFHideStar };
+            [btnFAll, btnFStar, btnFHideStar].forEach(markOff);
+            if (fmap[histFilter]) markOn(fmap[histFilter]);
+            if (histLayout === "grid") { markOn(btnGrid); markOff(btnList); } else { markOff(btnGrid); markOn(btnList); }
         };
+        btnFAll.onclick = () => { histFilter = "all"; histPage = 0; renderHistToggles(); refreshHistoryList(); };
+        btnFStar.onclick = () => { histFilter = "star_only"; histPage = 0; renderHistToggles(); refreshHistoryList(); };
+        btnFHideStar.onclick = () => { histFilter = "hide_star"; histPage = 0; renderHistToggles(); refreshHistoryList(); };
+        btnGrid.onclick = () => { histLayout = "grid"; renderHistToggles(); refreshHistoryList(); };
+        btnList.onclick = () => { histLayout = "list"; renderHistToggles(); refreshHistoryList(); };
+        filtRow.append(btnFAll, btnFStar, btnFHideStar, btnGrid, btnList);
+
+        const btnHistRefresh = el("button", "h3a-btn", "🔄"); btnHistRefresh.type = "button"; btnHistRefresh.title = "刷新";
         const btnHistClear = el("button", "h3a-btn danger", "🗑 清全部"); btnHistClear.type = "button";
         btnHistClear.title = "清空历史（标星记录保留）";
-        const histTopR = el("div", "h3a-row"); histTopR.append(btnHistStarOnly, btnHistRefresh, btnHistClear);
+        const histTopR = el("div", "h3a-row"); histTopR.append(btnHistRefresh, btnHistClear);
         histTop.append(el("span", "", "Recent Generations"), histTopR);
+
+        // ---- 批量操作栏 ----
+        const batchBar = el("div", "h3a-row");
+        batchBar.style.cssText = "gap:5px;padding:4px 6px;background:#0f1219;border:1px solid #232836;border-radius:5px;";
+        const selCnt = el("span", "", "已选 0"); selCnt.style.cssText = "font-size:10px;color:#94a3b8;min-width:56px;";
+        const btnSelPage = el("button", "h3a-btn", "本页全选"); btnSelPage.type = "button";
+        const btnSelClear = el("button", "h3a-btn", "清空选择"); btnSelClear.type = "button";
+        const btnBatchStar = el("button", "h3a-btn", "★ 标星"); btnBatchStar.type = "button"; btnBatchStar.title = "把选中记录全部标星（不会被自动清理）";
+        const btnBatchUnstar = el("button", "h3a-btn", "☆ 取消星"); btnBatchUnstar.type = "button";
+        const btnBatchDel = el("button", "h3a-btn danger", "🗑 删除选中"); btnBatchDel.type = "button"; btnBatchDel.title = "删除全部选中记录（不可恢复）";
+        batchBar.append(selCnt, btnSelPage, btnSelClear, btnBatchStar, btnBatchUnstar, btnBatchDel);
+
+        const updateBatchBar = () => {
+            selCnt.textContent = `已选 ${histSel.size}`;
+            const dis = histSel.size === 0;
+            [btnBatchStar, btnBatchUnstar, btnBatchDel].forEach((b) => { b.disabled = dis; b.style.opacity = dis ? 0.45 : ""; });
+        };
+        btnSelPage.onclick = () => {
+            const ids = (histPageItems() || []).map((it) => it.id);
+            const allOn = ids.length && ids.every((id) => histSel.has(id));
+            ids.forEach((id) => { allOn ? histSel.delete(id) : histSel.add(id); });
+            refreshHistoryList();
+        };
+        btnSelClear.onclick = () => { histSel.clear(); refreshHistoryList(); };
+        const batchPost = async (path, body) => {
+            for (const id of histSel) {
+                await api.fetchApi(path, {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(Object.assign({ history_id: id }, body || {})),
+                });
+            }
+        };
+        btnBatchStar.onclick = async () => {
+            if (!histSel.size) return;
+            await batchPost("/h3anim/history_star", { starred: true });
+            statusTxt.textContent = `已标星 ${histSel.size} 条记录`;
+            refreshHistoryList();
+        };
+        btnBatchUnstar.onclick = async () => {
+            if (!histSel.size) return;
+            await batchPost("/h3anim/history_star", { starred: false });
+            statusTxt.textContent = `已取消 ${histSel.size} 条标星`;
+            refreshHistoryList();
+        };
+        btnBatchDel.onclick = async () => {
+            if (!histSel.size) return;
+            const starredN = histAllItems.filter((it) => histSel.has(it.id) && it.starred).length;
+            const warn = starredN ? `（其中 ${starredN} 条是标星收藏）` : "";
+            if (!confirm(`确认删除选中的 ${histSel.size} 条历史记录？${warn}\n不可恢复。`)) return;
+            await batchPost("/h3anim/history_delete");
+            histSel.clear();
+            refreshHistoryList();
+        };
+
+        // ---- 翻页栏 ----
+        const histPager = el("div", "h3a-row");
+        histPager.style.cssText = "justify-content:center;gap:8px;font-size:10px;color:#94a3b8;";
+        const btnPrevPg = el("button", "h3a-btn", "◀ 上一页"); btnPrevPg.type = "button";
+        const pgInfo = el("span", "", "第 1 / 1 页");
+        const btnNextPg = el("button", "h3a-btn", "下一页 ▶"); btnNextPg.type = "button";
+        const selPgSize = document.createElement("select");
+        selPgSize.className = "h3a-sel"; selPgSize.style.width = "auto";
+        [[12, "12/页"], [24, "24/页"], [48, "48/页"], [9999, "全部"]].forEach(([v, l]) => {
+            const o = el("option", "", l); o.value = String(v); selPgSize.appendChild(o);
+        });
+        selPgSize.value = String(histPageSize);
+        selPgSize.onchange = () => { histPageSize = Number(selPgSize.value) || 12; histPage = 0; refreshHistoryList(); };
+        btnPrevPg.onclick = () => { if (histPage > 0) { histPage--; refreshHistoryList(); } };
+        btnNextPg.onclick = () => { histPage++; refreshHistoryList(); };
+        histPager.append(btnPrevPg, pgInfo, btnNextPg, selPgSize);
+        const renderPager = (total, pages) => {
+            pgInfo.textContent = `第 ${histPage + 1} / ${pages} 页 · 共 ${total} 条`;
+            btnPrevPg.disabled = histPage <= 0; btnPrevPg.style.opacity = btnPrevPg.disabled ? 0.45 : "";
+            btnNextPg.disabled = histPage >= pages - 1; btnNextPg.style.opacity = btnNextPg.disabled ? 0.45 : "";
+        };
+
         const histList = el("div", "h3a-hist-list");
-        pHistory.append(histTop, histList);
+        pHistory.append(histTop, filtRow, batchBar, histList, histPager);
+        updateBatchBar();
 
         root.append(pGen, pMatte, pStudio, pExport, pHistory);
 
@@ -2178,30 +2285,78 @@ app.registerExtension({
         };
         populateOptions();
 
+        const histPageItems = () => (window.__h3aHistPageItems || []);
         const refreshHistoryList = async () => {
             histList.innerHTML = "<div style='color:#94a3b8;padding:8px;'>正在从磁盘加载历史记录...</div>";
             try {
                 const r = await api.fetchApi("/h3anim/history");
                 const d = await r.json();
                 let items = d.items || [];
-                if (histStarOnly) items = items.filter((it) => it.starred);
+                if (histFilter === "star_only") items = items.filter((it) => it.starred);
+                if (histFilter === "hide_star") items = items.filter((it) => !it.starred);
+                // 清掉已不存在的选择
+                const ids = new Set(items.map((it) => it.id));
+                [...histSel].forEach((id) => { if (!ids.has(id)) histSel.delete(id); });
+                histAllItems = items;
+
+                const total = items.length;
+                const pages = Math.max(1, Math.ceil(total / histPageSize));
+                if (histPage >= pages) histPage = pages - 1;
+                if (histPage < 0) histPage = 0;
+                const pageItems = items.slice(histPage * histPageSize, (histPage + 1) * histPageSize);
+                window.__h3aHistPageItems = pageItems;
+                renderPager(total, pages);
+                updateBatchBar();
+
                 histList.innerHTML = "";
-                if (!items.length) {
-                    histList.innerHTML = `<div style='color:#64748b;padding:12px;text-align:center;'>${histStarOnly ? "没有标星的生成记录（☆ 点卡片上的星标收藏）" : "磁盘上未找到缓存的生成记录。"}</div>`;
+                histList.className = histLayout === "grid" ? "h3a-hist-grid" : "h3a-hist-list";
+                if (!pageItems.length) {
+                    const msg = histFilter === "star_only" ? "没有标星的生成记录（☆ 点卡片上的星标收藏）"
+                        : histFilter === "hide_star" ? "没有普通记录（收藏的都被隐藏了）"
+                        : "磁盘上未找到缓存的生成记录。";
+                    histList.innerHTML = `<div style='color:#64748b;padding:12px;text-align:center;'>${msg}</div>`;
                     return;
                 }
-                items.forEach((it) => {
+                const isGrid = histLayout === "grid";
+                pageItems.forEach((it) => {
                     const card = el("div", "h3a-hist-card");
+                    if (isGrid) card.classList.add("h3a-hist-cell");
                     card.style.cssText = it.starred ? "border-color:#eab308;background:#1a1c14;" : "";
+
+                    // 选择 + 星标行（列表模式下 checkbox 在最左）
+                    const chk = document.createElement("input");
+                    chk.type = "checkbox"; chk.checked = histSel.has(it.id);
+                    chk.title = "选中以便批量处理";
+                    chk.style.cssText = "accent-color:#60a5fa;cursor:pointer;";
+                    chk.onchange = () => { chk.checked ? histSel.add(it.id) : histSel.delete(it.id); updateBatchBar(); };
+
+                    const btnStar = el("button", "h3a-btn", it.starred ? "★" : "☆"); btnStar.type = "button";
+                    btnStar.title = it.starred ? "取消标星" : "标星收藏（不会被自动清理）";
+                    if (it.starred) { btnStar.style.color = "#eab308"; btnStar.style.borderColor = "#eab308"; }
+                    btnStar.onclick = async () => {
+                        await api.fetchApi("/h3anim/history_star", {
+                            method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ history_id: it.id }),
+                        });
+                        refreshHistoryList();
+                    };
+
                     const img = el("img");
                     img.src = buildViewerUrl({ filename: it.thumb_file, subfolder: "H3Anim/history", type: "output" });
-                    img.style.cssText = "width:52px;height:52px;object-fit:contain;background:#0a0c11;border-radius:4px;";
-                    const info = el("div"); info.style.cssText = "flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;";
+                    img.style.cssText = isGrid
+                        ? "width:100%;height:112px;object-fit:contain;background:#0a0c11;border-radius:4px;"
+                        : "width:52px;height:52px;object-fit:contain;background:#0a0c11;border-radius:4px;";
+
+                    const info = el("div");
+                    info.style.cssText = isGrid
+                        ? "min-width:0;display:flex;flex-direction:column;gap:2px;"
+                        : "flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;";
                     const title = el("div", "", `${it.asset_name} / ${it.action_tag}`);
                     title.style.cssText = "font-weight:600;color:#f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
                     const sub = el("div", "", `${it.frames}f (${it.width}×${it.height}) • seed ${it.seed} • ${it.created_at}`);
-                    sub.style.cssText = "font-size:10px;color:#94a3b8;";
-                    const pLbl = el("div", "", it.prompt_preset || "Custom"); pLbl.style.cssText = "font-size:10px;color:#93c5fd;";
+                    sub.style.cssText = "font-size:10px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+                    const pLbl = el("div", "", it.prompt_preset || "Custom");
+                    pLbl.style.cssText = "font-size:10px;color:#93c5fd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
                     info.append(title, sub, pLbl);
 
                     const btnLoad = el("button", "h3a-btn primary", "Load"); btnLoad.type = "button";
@@ -2227,17 +2382,8 @@ app.registerExtension({
                             statusTxt.textContent = `历史记录加载错误：${res.error}`;
                         }
                     };
-                    const btnStar = el("button", "h3a-btn", it.starred ? "★" : "☆"); btnStar.type = "button";
-                    btnStar.title = it.starred ? "取消标星" : "标星收藏（不会被自动清理）";
-                    if (it.starred) { btnStar.style.color = "#eab308"; btnStar.style.borderColor = "#eab308"; }
-                    btnStar.onclick = async () => {
-                        await api.fetchApi("/h3anim/history_star", {
-                            method: "POST", headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ history_id: it.id }),
-                        });
-                        refreshHistoryList();
-                    };
                     const btnDelH = el("button", "h3a-btn danger", "✕"); btnDelH.type = "button";
+                    btnDelH.title = "删除这条记录";
                     btnDelH.onclick = async () => {
                         await api.fetchApi("/h3anim/history_delete", {
                             method: "POST", headers: { "Content-Type": "application/json" },
@@ -2245,7 +2391,19 @@ app.registerExtension({
                         });
                         refreshHistoryList();
                     };
-                    card.append(img, info, btnStar, btnLoad, btnDelH);
+
+                    if (isGrid) {
+                        const head = el("div", "h3a-row");
+                        head.style.cssText = "justify-content:space-between;gap:4px;";
+                        const headL = el("div", "h3a-row"); headL.style.gap = "4px";
+                        headL.append(chk, el("span", "", it.starred ? "★" : ""));
+                        head.append(headL, btnStar);
+                        const foot = el("div", "h3a-row"); foot.style.gap = "4px";
+                        foot.append(btnLoad, btnDelH);
+                        card.append(head, img, info, foot);
+                    } else {
+                        card.append(chk, img, info, btnStar, btnLoad, btnDelH);
+                    }
                     histList.appendChild(card);
                 });
             } catch (e) {
