@@ -183,11 +183,17 @@ class H3AnimImageStudio:
               f"(load {t_load:.1f}s | cond {t_cond:.1f}s | sample {t_sample:.1f}s, 2 steps)")
 
         alpha = matted[..., 3]
+        # preview thumbs: _run_matting_and_thumbs writes f_*.png into temp/h3one_<nid>
+        preview_files = [
+            {"filename": f"f_{i:04d}.png", "subfolder": f"h3one_{nid}", "type": "temp"}
+            for i in range(int(matted.shape[0]))
+        ]
         return {
             "ui": {
                 "h3anim_image": [{
                     "node_id": nid,
-                    "previews": [],  # thumbs written by _run_matting_and_thumbs into temp
+                    "preview_frames": preview_files,
+                    "cache_bust": int(time.time() * 1000),
                     "t_total": round(t_total, 1),
                 }],
             },

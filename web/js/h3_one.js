@@ -908,6 +908,8 @@ app.registerExtension({
             scheduler: saved.scheduler || "simple",
             sparse_attention: saved.sparse_attention || "sla",
     game_coexist: Boolean(saved.game_coexist),
+    preview_height: Number(saved.preview_height ?? 225),
+    preview_height_last: Number(saved.preview_height_last ?? 225),
             sparse_keep_percent: Number(saved.sparse_keep_percent ?? 10.0),
             seed: Number(saved.seed ?? 123456),
             seed_locked: saved.seed_locked !== false,
@@ -953,6 +955,7 @@ app.registerExtension({
             lastTick: 0,
             seamCanvas: document.createElement("canvas"),
             batchItems: [],
+            previewHeight: Math.max(120, Math.min(640, Number(cfg.preview_height ?? 225) || 225)),
         };
         studio.seamCanvas.width = 48;
         studio.seamCanvas.height = 48;
@@ -1722,7 +1725,7 @@ app.registerExtension({
         };
         const viewport = el("div");
         viewport.style.cssText = `
-            position: relative; width: 100%; height: 225px; background: ${bgStyles[studio.bgView]};
+            position: relative; width: 100%; height: ${studio.previewHeight}px; background: ${bgStyles[studio.bgView]};
             border-radius: 6px; overflow: hidden; border: 1px solid #2b3242;
             display: flex; align-items: center; justify-content: center;
         `;
@@ -1764,7 +1767,35 @@ app.registerExtension({
         });
         selViewBg.title = "画布背景";
         selViewBg.style.width = "auto";
-        tBar.append(btnPlay, btnPrev, btnNext, selPlayMode, el("span", "", "FPS:"), inpFps, sep(), selSeamBlend, btnOnion, btnGuides, selViewBg);
+        // 预览高度：滑杆 + 收起开关
+        const sldPrevH = document.createElement("input");
+        sldPrevH.type = "range"; sldPrevH.min = "48"; sldPrevH.max = "640"; sldPrevH.step = "8";
+        sldPrevH.value = String(studio.previewHeight);
+        sldPrevH.className = "h3a-range";
+        sldPrevH.style.width = "90px";
+        sldPrevH.title = "预览高度";
+        const applyPrevH = (h) => {
+            studio.previewHeight = h;
+            viewport.style.height = `${h}px`;
+            cfg.preview_height = h;
+            syncConfig();
+        };
+        sldPrevH.oninput = () => applyPrevH(Number(sldPrevH.value));
+        const btnPrevCollapse = el("button", "h3a-btn", "Preview: 225px");
+        btnPrevCollapse.type = "button";
+        const renderPrevBtn = () => {
+            btnPrevCollapse.textContent = studio.previewHeight <= 48 ? "Preview: ⬆" : `Preview: ${studio.previewHeight}px`;
+        };
+        renderPrevBtn();
+        btnPrevCollapse.onclick = () => {
+            if (studio.previewHeight <= 48) applyPrevH(Number(cfg.preview_height_last) || 225);
+            else {
+                cfg.preview_height_last = studio.previewHeight;
+                applyPrevH(48);
+            }
+            renderPrevBtn();
+        };
+        tBar.append(btnPlay, btnPrev, btnNext, selPlayMode, el("span", "", "FPS:"), inpFps, sep(), selSeamBlend, btnOnion, btnGuides, selViewBg, sep(), sldPrevH, btnPrevCollapse);
 
         const sBar = el("div", "h3a-row");
         const btnAutoLoop = el("button", "h3a-btn primary", "✨ Auto Loop"); btnAutoLoop.type = "button"; btnAutoLoop.title = "自动挑出首尾相接的帧组成循环";

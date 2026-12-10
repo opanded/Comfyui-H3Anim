@@ -136,10 +136,13 @@ app.registerExtension({
             game_coexist: Boolean(saved.game_coexist),
             sheet_columns: Number(saved.sheet_columns ?? 4),
             seed: Number(saved.seed ?? 123456),
+            preview_height: Math.max(48, Math.min(640, Number(saved.preview_height ?? 160) || 160)),
+            preview_height_last: Number(saved.preview_height_last ?? 160),
         };
         const save = () => { if (cfgWidget) cfgWidget.value = JSON.stringify(cfg); };
 
         let OPTS = null;
+        let lastBust = 0; // survived buildPanel rebuilds
         const refresh = async () => {
             try {
                 const res = await fetch("/h3anim/options");
@@ -218,6 +221,61 @@ app.registerExtension({
             conn.appendChild(el("div", "h3img-note",
                 "edit_image_1..3: reference/edit inputs (<Picture 1..n>). external_mask overrides matting. " +
                 "Output images_rgba feed the video studio's ref_image_1 or the sheet export."));
+
+            // ================= PREVIEW (adjustable height) =================
+            const prev = section(root, "Preview", true);
+            const prevRow = el("div", "h3img-row");
+            prevRow.appendChild(el("label", "", "Preview height"));
+            const sldH = document.createElement("input");
+            sldH.type = "range"; sldH.min = "48"; sldH.max = "640"; sldH.step = "8";
+            sldH.value = String(cfg.preview_height); sldH.style.flex = "1";
+            const btnCollapse = el("button", "h3img-btn", "⬆ 收起");
+            btnCollapse.style.padding = "2px 8px";
+            const prevBox = el("div");
+            const applyH = (h) => {
+                cfg.preview_height = h;
+                prevBox.style.height = `${h}px`;
+                const inner = prevBox.querySelector(".h3img-strip");
+                if (inner) inner.style.height = `${h}px`;
+                btnCollapse.textContent = h <= 48 ? "⬆ 展开" : `⬇ ${h}px`;
+                save();
+            };
+            sldH.addEventListener("input", () => applyH(Number(sldH.value)));
+            btnCollapse.onclick = () => {
+                if (cfg.preview_height <= 48) applyH(Number(cfg.preview_height_last) || 160);
+                else {
+                    cfg.preview_height_last = cfg.preview_height;
+                    applyH(48);
+                }
+                sldH.value = String(cfg.preview_height);
+            };
+            prevRow.append(sldH, btnCollapse);
+            const strip = el("div", "h3img-strip");
+            strip.style.cssText = `display:flex;gap:6px;overflow-x:auto;height:${cfg.preview_height}px;` +
+                "background:#0a0c11;border:1px solid #394257;border-radius:6px;padding:6px;align-items:center;flex:0 0 auto;";
+            prevBox.appendChild(strip);
+            prev.append(prevRow, prevBox);
+
+            // render thumbs when a run finishes — bound once per node, not per buildPanel
+            if (!node._h3img_preview_bound) {
+                node._h3img_preview_bound = true;
+                api.addEventListener("executed", (ev) => {
+                    const info = ev.detail?.output?.h3anim_image?.[0];
+                    if (!info || info.node_id !== String(node.id)) return;
+                    const strip = root.querySelector(".h3img-strip");
+                    if (!strip) return;
+                    strip.innerHTML = "";
+                    const bust = info.cache_bust || Date.now();
+                    lastBust = bust;
+                    for (const f of (info.preview_frames || [])) {
+                        const img = document.createElement("img");
+                        const q = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder, type: f.type, t: String(bust) });
+                        img.src = api.apiURL(`/view?${q.toString()}`);
+                        img.style.cssText = "max-height:100%;max-width:100%;object-fit:contain;border-radius:3px;";
+                        strip.appendChild(img);
+                    }
+                });
+            }
         }
 
         // re-fetch options when the graph loads (model lists are dynamic)
