@@ -1402,6 +1402,7 @@ def _queue_from_cfg(cfg: dict, anims: dict) -> list[dict]:
     style = cfg.get("name_style") or "words"
     items = []
     queue = cfg.get("batch_queue")
+    hidden = set(cfg.get("preset_hidden") or [])
     if isinstance(queue, list):
         for entry in queue:
             if isinstance(entry, str):
@@ -1411,6 +1412,9 @@ def _queue_from_cfg(cfg: dict, anims: dict) -> list[dict]:
             else:
                 continue
             if preset not in anims:
+                continue
+            if preset in hidden:
+                # user deleted this preset from the dropdown — don't generate it
                 continue
             anim = anims[preset]
             stored = str(tag or "").strip()

@@ -907,9 +907,9 @@ app.registerExtension({
             sampler_name: saved.sampler_name || "res_multistep",
             scheduler: saved.scheduler || "simple",
             sparse_attention: saved.sparse_attention || "sla",
-    game_coexist: Boolean(saved.game_coexist),
-    preview_height: Number(saved.preview_height ?? 225),
-    preview_height_last: Number(saved.preview_height_last ?? 225),
+            game_coexist: Boolean(saved.game_coexist),
+            preview_height: Number(saved.preview_height ?? 225),
+            preview_height_last: Number(saved.preview_height_last ?? 225),
             sparse_keep_percent: Number(saved.sparse_keep_percent ?? 10.0),
             seed: Number(saved.seed ?? 123456),
             seed_locked: saved.seed_locked !== false,
@@ -939,6 +939,31 @@ app.registerExtension({
             save_atlas_json: saved.save_atlas_json !== false,
         };
 
+        // 列表偏好兜底：widget/工作流值丢失时（刷新、未保存）从 localStorage 恢复
+        const H3A_PREFS_KEY = "h3a_one_prefs_v1";
+        const PREF_KEYS = [
+            "preset_hidden", "preset_stars", "preset_order", "preset_star_only",
+            "state_hidden", "state_stars", "state_order", "state_star_only",
+            "recent_presets",
+        ];
+        try {
+            const ls = JSON.parse(localStorage.getItem(H3A_PREFS_KEY) || "null");
+            if (ls) {
+                PREF_KEYS.forEach((k) => {
+                    const cur = cfg[k];
+                    const empty = Array.isArray(cur) ? cur.length === 0 : !cur;
+                    if (empty && ls[k] !== undefined) cfg[k] = ls[k];
+                });
+            }
+        } catch { /* ignore */ }
+        const savePrefsLS = () => {
+            try {
+                const out = {};
+                PREF_KEYS.forEach((k) => { out[k] = cfg[k]; });
+                localStorage.setItem(H3A_PREFS_KEY, JSON.stringify(out));
+            } catch { /* ignore */ }
+        };
+
         const studio = {
             nodeId: String(node.id),
             images: [],
@@ -964,6 +989,7 @@ app.registerExtension({
             if (cfgWidget) {
                 cfgWidget.value = JSON.stringify(cfg);
             }
+            savePrefsLS();
         };
 
         // Guarantee persistent serialization across ComfyUI reloads
@@ -977,7 +1003,16 @@ app.registerExtension({
         node.onConfigure = function (o) {
             if (origConfigure) origConfigure.apply(this, arguments);
             if (o.h3anim_saved_cfg) {
-                Object.assign(cfg, o.h3anim_saved_cfg);
+                const incoming = Object.assign({}, o.h3anim_saved_cfg);
+                // 工作流里的空偏好不覆盖 localStorage 恢复出来的值（刷新/未保存场景）
+                PREF_KEYS.forEach((k) => {
+                    const incV = incoming[k];
+                    const incEmpty = Array.isArray(incV) ? incV.length === 0 : !incV;
+                    const curV = cfg[k];
+                    const curHas = Array.isArray(curV) ? curV.length > 0 : Boolean(curV);
+                    if (incEmpty && curHas) delete incoming[k];
+                });
+                Object.assign(cfg, incoming);
                 refreshUIFromConfig();
             }
         };
@@ -1102,6 +1137,13 @@ app.registerExtension({
                 // 从星标里移除，避免"仅★"下残留
                 const si = starsArr.indexOf(cur);
                 if (si >= 0) starsArr.splice(si, 1);
+                // 同时从生成队列里移除，避免"已删除的预设"还在队列里跑
+                if (Array.isArray(cfg.batch_queue) && cfg.batch_queue.length) {
+                    const before = cfg.batch_queue.length;
+                    cfg.batch_queue = cfg.batch_queue.filter(
+                        (it) => (it && typeof it === "object" ? it.preset : it) !== cur);
+                    if (cfg.batch_queue.length !== before && typeof renderQueue === "function") renderQueue();
+                }
                 if (wasCurrent) {
                     // 先同步当前值，再重建列表：否则 getCurrent() 仍指向被删项，
                     // refresh 会把选中切到首项，但 cfg 没跟上，造成下拉与配置脱节
@@ -1516,8 +1558,12 @@ app.registerExtension({
         btnQueueAddAll.onclick = () => {
             const category = selCategory.value;
             if (!category) return;
-            const presets = animationGroups.get(category) || [];
-            if (!presets.length) return;
+            const hidden = cfg.preset_hidden || [];
+            const presets = (animationGroups.get(category) || []).filter((k) => !hidden.includes(k));
+            if (!presets.length) {
+                statusTxt.textContent = `「${h3aT(category)}」分类的预设都已隐藏`;
+                return;
+            }
             if (!Array.isArray(cfg.batch_queue)) cfg.batch_queue = [];
             const q = cfg.batch_queue;
             let added = 0;
