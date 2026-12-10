@@ -17,7 +17,7 @@ from PIL import Image
 from .matting import compute_rgba_frames, stabilize_and_pack, tensor_to_pil_rgba
 
 _PRESETS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
-_MAX_HISTORY = 40
+_MAX_HISTORY = 0  # 0 = 不设上限；如需自动清理改回正整数（标星记录始终受保护）
 
 _RAW_VIDEO_CACHE: dict[tuple, torch.Tensor] = {}
 _LAST_RAW_FOR_NODE: dict[str, torch.Tensor] = {}
@@ -240,8 +240,8 @@ def _save_to_history(raw_images: torch.Tensor, matted_rgba: torch.Tensor, meta: 
     }
     items.insert(0, entry)
 
-    # Prune old history entries — starred items are protected
-    while len(items) > _MAX_HISTORY:
+    # Prune old history entries — starred items are protected; skipped when unlimited
+    while _MAX_HISTORY > 0 and len(items) > _MAX_HISTORY:
         victim_idx = None
         for i in range(len(items) - 1, -1, -1):
             if not items[i].get("starred"):
