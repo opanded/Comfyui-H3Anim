@@ -23,6 +23,8 @@ _RAW_VIDEO_CACHE: dict[tuple, torch.Tensor] = {}
 _LAST_RAW_FOR_NODE: dict[str, torch.Tensor] = {}
 _STUDIO_RGBA_CACHE: dict[str, torch.Tensor] = {}
 _BATCH_CACHE: dict[str, list[dict]] = {}
+# node_id -> history_id：历史已按缩略图载入浏览，全尺寸张量尚未读盘（首次导出/重抠时再读）
+_PENDING_HISTORY: dict[str, str] = {}
 
 # Persistent Model Cache
 _MODEL_CACHE: dict[str, tuple] = {}
@@ -332,41 +334,67 @@ def clear_history(keep_starred: bool = False):
     _write_history_index(kept)
 
 
+def _load_pt(path: str) -> torch.Tensor:
+    try:
+        return torch.load(path, map_location="cpu", weights_only=True)
+    except TypeError:
+        return torch.load(path, map_location="cpu")
+
+
+def _ensure_full_for_node(node_id: str) -> None:
+    """历史载入只读缩略图；首次导出 / 重抠 / 自动循环时才把全尺寸张量从磁盘读回。
+
+    单条历史 raw.pt+matted.pt 约 400MB（float 化后 ~1.6GB 内存），浏览不应付这个代价。
+    """
+    hid = _PENDING_HISTORY.get(node_id)
+    if not hid:
+        return
+    need_mat = node_id not in _STUDIO_RGBA_CACHE
+    need_raw = node_id not in _LAST_RAW_FOR_NODE
+    if not need_mat and not need_raw:
+        _PENDING_HISTORY.pop(node_id, None)
+        return
+    folder = os.path.join(_history_dir(), hid)
+    t0 = time.perf_counter()
+    loaded = []
+    if need_mat:
+        p = os.path.join(folder, "matted.pt")
+        if not os.path.isfile(p):
+            raise ValueError("Cached history files no longer exist on disk.")
+        _STUDIO_RGBA_CACHE[node_id] = _load_pt(p).float() / 255.0
+        loaded.append("matted")
+    if need_raw:
+        p = os.path.join(folder, "raw.pt")
+        if os.path.isfile(p):
+            _LAST_RAW_FOR_NODE[node_id] = _load_pt(p).float() / 255.0
+            loaded.append("raw")
+    _PENDING_HISTORY.pop(node_id, None)
+    print(f"[H3Anim] lazy-loaded full frames ({', '.join(loaded) or 'none'}) "
+          f"for history {hid} in {time.perf_counter() - t0:.1f}s")
+
+
 def load_history_into_node(node_id: str, history_id: str, cfg: dict) -> dict:
     hdir = _history_dir()
     items = _read_history_index()
     entry = next((it for it in items if it.get("id") == history_id), None)
     if not entry:
         raise ValueError("History entry not found.")
-    
+
     item_folder = os.path.join(hdir, history_id)
-    raw_pt = os.path.join(item_folder, "raw.pt")
-    matted_pt = os.path.join(item_folder, "matted.pt")
-    
-    if not os.path.isfile(raw_pt) or not os.path.isfile(matted_pt):
+    if not os.path.isdir(item_folder):
         raise ValueError("Cached history files no longer exist on disk.")
 
-    # Load from disk purely onto CPU — 0 MB VRAM used!
-    try:
-        raw_u8 = torch.load(raw_pt, map_location="cpu", weights_only=True)
-        matted_u8 = torch.load(matted_pt, map_location="cpu", weights_only=True)
-    except TypeError:
-        raw_u8 = torch.load(raw_pt, map_location="cpu")
-        matted_u8 = torch.load(matted_pt, map_location="cpu")
-
-    raw_images = raw_u8.float() / 255.0
-    matted_rgba = matted_u8.float() / 255.0
-
-    # Store into node memory
-    _LAST_RAW_FOR_NODE[node_id] = raw_images
-    _STUDIO_RGBA_CACHE[node_id] = matted_rgba
+    # 缩略图浏览：不读全尺寸张量，只登记待加载来源（导出/重抠时才读盘）
+    _PENDING_HISTORY[node_id] = history_id
+    _LAST_RAW_FOR_NODE.pop(node_id, None)
+    _STUDIO_RGBA_CACHE.pop(node_id, None)
 
     return {
         "node_id": node_id,
-        "total_frames": int(matted_rgba.shape[0]),
+        "total_frames": int(entry.get("frames", 0)),
         "preview_frames": entry.get("preview_frames", []),
-        "src_w": entry.get("width", int(matted_rgba.shape[2])),
-        "src_h": entry.get("height", int(matted_rgba.shape[1])),
+        "src_w": int(entry.get("width", 0)),
+        "src_h": int(entry.get("height", 0)),
         "thumb_scale": entry.get("thumb_scale", 1.0),
         "cache_bust": int(time.time() * 1000),
         "meta": entry,
@@ -688,6 +716,7 @@ def _run_matting_and_thumbs(nid: str, raw_images: torch.Tensor, cfg: dict, exter
 
 
 def rematte_from_cache(node_id: str, cfg: dict) -> dict:
+    _ensure_full_for_node(node_id)
     if node_id not in _LAST_RAW_FOR_NODE:
         raise ValueError("No cached video for this node yet. Generate once first.")
     raw_images = _LAST_RAW_FOR_NODE[node_id]
@@ -709,6 +738,7 @@ def compute_best_loop_indices(
     start_frame: int = 0,
     end_frame: int = -1,
 ) -> list[int]:
+    _ensure_full_for_node(node_id)
     if node_id not in _STUDIO_RGBA_CACHE:
         raise ValueError("Run the node once first so frames are cached.")
     frames = _STUDIO_RGBA_CACHE[node_id]
@@ -833,6 +863,7 @@ def _update_combined_manifest(
 
 def export_from_cache(node_id: str, state: dict, mirrored: bool = False, item_key: str | None = None,
                       action_tag: str | None = None) -> dict:
+    _ensure_full_for_node(node_id)
     cache_key = item_key or node_id
     if cache_key not in _STUDIO_RGBA_CACHE:
         raise ValueError("No cached frames yet. Run the node once first.")
@@ -951,6 +982,7 @@ def export_batch(node_id: str, state: dict, indices=None, mirrored: bool = False
 
 
 def export_video_from_cache(node_id: str, state: dict, mirrored: bool = False) -> dict:
+    _ensure_full_for_node(node_id)
     if node_id not in _STUDIO_RGBA_CACHE:
         raise ValueError("No cached frames yet. Run the node once first.")
     if "CreateVideo" not in nodes.NODE_CLASS_MAPPINGS:
@@ -1531,6 +1563,7 @@ class H3AnimOneNode:
         matted_rgba = torch.cat([r["matted_rgba"] for r in runs], dim=0)
         raw_images = torch.cat([r["raw_images"] for r in runs], dim=0)
         preview_files = [f for r in runs for f in r["preview_files"]]
+        _PENDING_HISTORY.pop(nid, None)   # 新生成覆盖了历史懒加载锚点
         _LAST_RAW_FOR_NODE[nid] = raw_images
         _STUDIO_RGBA_CACHE[nid] = matted_rgba
 
