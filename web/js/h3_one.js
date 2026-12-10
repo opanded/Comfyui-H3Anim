@@ -1885,7 +1885,65 @@ app.registerExtension({
         detSeqBody.append(seqTools, seqStrip);
         detSeq.appendChild(detSeqBody);
 
-        pStudio.append(viewport, tBar, sBar, el("div", "h3a-lbl", "Raw Filmstrip — Click: toggle | Shift+Click: range | Alt+Click: scrub"), rawStrip, detSeq);
+        // ---- Studio 历史导航：上一条 / 下一条（浏览临近生成的资源）----
+        const histNav = { curId: null };
+        const navRow = el("div", "h3a-row");
+        navRow.style.cssText = "gap:6px;";
+        const btnNavPrev = el("button", "h3a-btn", "◀ 上一条"); btnNavPrev.type = "button";
+        btnNavPrev.title = "切换到上一条生成记录（可循环）";
+        const btnNavNext = el("button", "h3a-btn", "下一条 ▶"); btnNavNext.type = "button";
+        btnNavNext.title = "切换到下一条生成记录（可循环）";
+        const navLabel = el("span", "", "当前：实时生成");
+        navLabel.style.cssText = "flex:1;min-width:0;font-size:10px;color:#94a3b8;" +
+            "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;";
+        navRow.append(btnNavPrev, navLabel, btnNavNext);
+
+        const loadHistoryEntry = async (it) => {
+            statusTxt.textContent = `正在从磁盘缓存读取 ${it.asset_name}/${it.action_tag}...`;
+            const resp = await api.fetchApi("/h3anim/history_load", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ node_id: studio.nodeId, history_id: it.id, config: cfg }),
+            });
+            const res = await resp.json();
+            if (res.ok) {
+                if (res.meta) {
+                    cfg.asset_name = res.meta.asset_name || cfg.asset_name;
+                    cfg.action_tag = res.meta.action_tag || cfg.action_tag;
+                    cfg.prompt = res.meta.prompt || cfg.prompt;
+                    cfg.seed = res.meta.seed ?? cfg.seed;
+                    refreshUIFromConfig();
+                }
+                cfg.sequence = [];
+                loadPreviewInfo(res, true);
+                histNav.curId = it.id;
+                navLabel.textContent = `${it.asset_name} / ${it.action_tag} · ${it.prompt_preset || "Custom"}`;
+                statusTxt.textContent = `✅ 已从磁盘加载 ${it.asset_name}/${it.action_tag}！`;
+            } else {
+                statusTxt.textContent = `历史记录加载错误：${res.error}`;
+            }
+        };
+
+        const navHist = async (dir) => {
+            let items = [];
+            try {
+                const r = await api.fetchApi("/h3anim/history");
+                items = (await r.json()).items || [];
+            } catch { /* ignore */ }
+            if (!items.length) { statusTxt.textContent = "没有历史记录可浏览"; return; }
+            let i;
+            if (histNav.curId) {
+                i = items.findIndex((x) => x.id === histNav.curId);
+                if (i < 0) i = dir < 0 ? 0 : items.length - 1;     // 当前记录已被删除
+                else i = (i + dir + items.length) % items.length;   // 循环浏览
+            } else {
+                i = 0;   // 刚生成完（实时）→ 最新一条
+            }
+            await loadHistoryEntry(items[i]);
+        };
+        btnNavPrev.onclick = () => navHist(-1);
+        btnNavNext.onclick = () => navHist(1);
+
+        pStudio.append(navRow, viewport, tBar, sBar, el("div", "h3a-lbl", "Raw Filmstrip — Click: toggle | Shift+Click: range | Alt+Click: scrub"), rawStrip, detSeq);
 
         // ================= TAB 4: EXPORT =================
         const pExport = panels.export;
@@ -2360,28 +2418,7 @@ app.registerExtension({
                     info.append(title, sub, pLbl);
 
                     const btnLoad = el("button", "h3a-btn primary", "Load"); btnLoad.type = "button";
-                    btnLoad.onclick = async () => {
-                        statusTxt.textContent = `正在从磁盘缓存读取 ${it.asset_name}/${it.action_tag}...`;
-                        const resp = await api.fetchApi("/h3anim/history_load", {
-                            method: "POST", headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ node_id: studio.nodeId, history_id: it.id, config: cfg }),
-                        });
-                        const res = await resp.json();
-                        if (res.ok) {
-                            if (res.meta) {
-                                cfg.asset_name = res.meta.asset_name || cfg.asset_name;
-                                cfg.action_tag = res.meta.action_tag || cfg.action_tag;
-                                cfg.prompt = res.meta.prompt || cfg.prompt;
-                                cfg.seed = res.meta.seed ?? cfg.seed;
-                                refreshUIFromConfig();
-                            }
-                            cfg.sequence = [];
-                            loadPreviewInfo(res, true);
-                            statusTxt.textContent = `✅ 已从磁盘加载 ${it.asset_name}/${it.action_tag}！`;
-                        } else {
-                            statusTxt.textContent = `历史记录加载错误：${res.error}`;
-                        }
-                    };
+                    btnLoad.onclick = () => loadHistoryEntry(it);
                     const btnDelH = el("button", "h3a-btn danger", "✕"); btnDelH.type = "button";
                     btnDelH.title = "删除这条记录";
                     btnDelH.onclick = async () => {
@@ -2764,6 +2801,9 @@ app.registerExtension({
             if (origExec) origExec.apply(this, arguments);
             const info = message?.h3anim_one?.[0];
             if (info) {
+                // 新生成完成：导航锚点回到"实时"，上一条 → 最新历史记录
+                histNav.curId = null;
+                navLabel.textContent = "当前：实时生成";
                 ONE_NODES.set(String(node.id), (x) => loadPreviewInfo(x, true));
                 loadPreviewInfo(info, true);
             }
