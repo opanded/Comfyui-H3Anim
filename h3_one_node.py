@@ -275,7 +275,33 @@ def list_history() -> list[dict]:
         dropped = [it.get("id", "?") for it in items if it.get("id") not in valid_ids]
         print(f"[H3Anim] history: dropped {len(dropped)} entries with missing folders: {dropped}")
         _write_history_index(valid)
+    _cleanup_orphans(hdir, valid)
     return valid
+
+
+def _cleanup_orphans(hdir: str, valid: list[dict]) -> None:
+    """清理 index 之外的残留（崩溃留下的孤儿文件夹/缩略图），只动超过 10 分钟的，
+    避免与正在进行的 _save_to_history 竞态。"""
+    known_ids = {it.get("id") for it in valid}
+    known_thumbs = {it.get("thumb_file") for it in valid}
+    now = time.time()
+    try:
+        names = os.listdir(hdir)
+    except OSError:
+        return
+    for name in names:
+        p = os.path.join(hdir, name)
+        try:
+            if now - os.path.getmtime(p) <= 600:
+                continue
+            if os.path.isdir(p) and name not in known_ids:
+                shutil.rmtree(p, ignore_errors=True)
+                print(f"[H3Anim] history: removed orphan folder {name}")
+            elif name.startswith("thumb_") and name.endswith(".jpg") and name not in known_thumbs:
+                os.remove(p)
+                print(f"[H3Anim] history: removed orphan thumb {name}")
+        except OSError:
+            pass
 
 
 def toggle_history_star(history_id: str, starred: bool | None = None) -> dict:
@@ -289,6 +315,13 @@ def toggle_history_star(history_id: str, starred: bool | None = None) -> dict:
     items.sort(key=lambda it: 0 if it.get("starred") else 1)
     _write_history_index(items)
     return {"id": history_id, "starred": entry["starred"]}
+
+
+def _forget_history_refs(history_id: str) -> None:
+    """删除记录后清掉指向它的懒加载锚点，避免后续 ensure 去读已消失的文件。"""
+    for nid, hid in list(_PENDING_HISTORY.items()):
+        if hid == history_id:
+            _PENDING_HISTORY.pop(nid, None)
 
 
 def delete_history_item(history_id: str):
@@ -309,6 +342,7 @@ def delete_history_item(history_id: str):
         else:
             kept.append(it)
     _write_history_index(kept)
+    _forget_history_refs(history_id)
 
 
 def clear_history(keep_starred: bool = False):
@@ -331,6 +365,7 @@ def clear_history(keep_starred: bool = False):
                 os.remove(old_th)
             except OSError:
                 pass
+        _forget_history_refs(it.get("id", ""))
     _write_history_index(kept)
 
 

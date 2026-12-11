@@ -1080,7 +1080,7 @@ app.registerExtension({
             [btnUp, btnDown, btnStar, btnStarOnly, btnDel, btnRestore].forEach((b) => { b.style.cssText = "padding:3px 5px;font-size:10px;"; });
             btnUp.title = "上移当前项"; btnDown.title = "下移当前项";
             btnStar.title = "星标收藏当前项（选项显示 ★ 前缀）"; btnStarOnly.title = "仅显示星标项";
-            btnDel.title = "从列表删除当前项（可点 ↺ 恢复）"; btnRestore.title = "恢复所有已删除项";
+            btnDel.title = "从列表删除当前项（可点 ↺ 恢复）"; btnRestore.title = "恢复已隐藏项：点击=全部恢复（有确认），Shift+点击=只恢复最近一个";
             row.append(s, btnUp, btnDown, btnStar, btnStarOnly, btnDel, btnRestore);
 
             let displayed = []; // 当前显示顺序：[val, lbl]
@@ -1113,6 +1113,7 @@ app.registerExtension({
                 const effectiveCur = s.value || cur;
                 btnStar.textContent = effectiveCur && starred(effectiveCur) ? "★" : "☆";
                 btnStarOnly.classList.toggle("green", Boolean(cfg[starOnlyKey]));
+                renderRestore();
             };
             const move = (dir) => {
                 const cur = s.value;
@@ -1170,8 +1171,21 @@ app.registerExtension({
                 syncConfig();
                 refresh();
             };
-            btnRestore.onclick = () => {
+            const renderRestore = () => {
+                const n = hiddenArr ? hiddenArr.length : 0;
+                btnRestore.textContent = n ? `↺ ${n}` : "↺";
+                btnRestore.style.opacity = n ? "" : 0.45;
+            };
+            btnRestore.onclick = (e) => {
                 if (!hiddenArr || !hiddenArr.length) return;
+                if (e && e.shiftKey) {
+                    // Shift+点击：只恢复最近隐藏的一个
+                    hiddenArr.pop();
+                    syncConfig();
+                    refresh();
+                    return;
+                }
+                if (!confirm(`恢复 ${hiddenArr.length} 个已隐藏项到列表？`)) return;
                 hiddenArr.length = 0;
                 syncConfig();
                 refresh();
@@ -2149,8 +2163,13 @@ app.registerExtension({
             const starredN = histAllItems.filter((it) => histSel.has(it.id) && it.starred).length;
             const warn = starredN ? `（其中 ${starredN} 条是标星收藏）` : "";
             if (!confirm(`确认删除选中的 ${histSel.size} 条历史记录？${warn}\n不可恢复。`)) return;
+            const deletingCurrent = histNav.curId && histSel.has(histNav.curId);
             await batchPost("/h3anim/history_delete");
             histSel.clear();
+            if (deletingCurrent) {
+                histNav.curId = null;
+                navLabel.textContent = "当前：（原记录已删除）";
+            }
             refreshHistoryList();
         };
 
@@ -2420,12 +2439,19 @@ app.registerExtension({
                     const btnLoad = el("button", "h3a-btn primary", "Load"); btnLoad.type = "button";
                     btnLoad.onclick = () => loadHistoryEntry(it);
                     const btnDelH = el("button", "h3a-btn danger", "✕"); btnDelH.type = "button";
-                    btnDelH.title = "删除这条记录";
+                    btnDelH.title = "删除这条记录（不可恢复）";
                     btnDelH.onclick = async () => {
+                        const warn = it.starred ? "⚠ 这是标星收藏记录\n" : "";
+                        if (!confirm(`删除历史记录\n${it.asset_name} / ${it.action_tag}\n（${it.frames}f · seed ${it.seed}）\n${warn}\n删除后不可恢复。`)) return;
                         await api.fetchApi("/h3anim/history_delete", {
                             method: "POST", headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ history_id: it.id }),
                         });
+                        // 若删掉的正是 Studio 正在浏览的记录，更新导航锚点
+                        if (histNav.curId === it.id) {
+                            histNav.curId = null;
+                            navLabel.textContent = "当前：（原记录已删除）";
+                        }
                         refreshHistoryList();
                     };
 
@@ -2450,10 +2476,21 @@ app.registerExtension({
 
         btnHistRefresh.onclick = refreshHistoryList;
         btnHistClear.onclick = async () => {
+            const n = histAllItems.length;
+            const starredN = histAllItems.filter((it) => it.starred).length;
+            if (!confirm(`清空全部历史记录？\n当前视图 ${n} 条（标星 ${starredN} 条会保留）\n磁盘文件将被删除，不可恢复。`)) return;
             await api.fetchApi("/h3anim/history_delete", {
                 method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ history_id: "__ALL__" }),
             });
+            histSel.clear();
+            if (histNav.curId) {
+                const still = (await (await api.fetchApi("/h3anim/history")).json()).items || [];
+                if (!still.some((x) => x.id === histNav.curId)) {
+                    histNav.curId = null;
+                    navLabel.textContent = "当前：（原记录已删除）";
+                }
+            }
             refreshHistoryList();
         };
 
