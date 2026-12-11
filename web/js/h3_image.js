@@ -10,7 +10,6 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 const IMG_NODES = new Map();
-const IMG_FAIL_HOOKS = new Set();
 
 function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -42,6 +41,9 @@ function injectImgStyles() {
 .h3img-btn { align-self: flex-start; padding: 4px 14px; border: 1px solid #4a5a8a;
     border-radius: 5px; background: #2b3350; color: #dfe3ee; cursor: pointer; }
 .h3img-btn:hover { background: #35406b; }
+.h3img-boot { display: flex; align-items: center; justify-content: center; height: 120px;
+    color: #7f89a6; font-size: 11px; animation: h3img-pulse 1.2s ease-in-out infinite; }
+@keyframes h3img-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 `;
     document.head.appendChild(s);
 }
@@ -153,6 +155,7 @@ app.registerExtension({
         };
 
         const root = el("div", "h3img-panel");
+        root.appendChild(el("div", "h3img-boot", "正在加载模型列表…"));
         const ui = node.addDOMWidget("h3anim_image_ui", "custom", root, {
             serialize: false,
             getValue: () => undefined,
@@ -167,46 +170,46 @@ app.registerExtension({
             root.innerHTML = "";
             const O = OPTS || {};
 
-            const head = section(root, "Image Studio — pDMD 2-step (H3-Image)", true);
-            const badge = el("span", "h3img-badge", "2 steps · no CFG · euler/simple");
+            const head = section(root, "图像工作室 · pDMD 2 步（H3-Image）", true);
+            const badge = el("span", "h3img-badge", "2 步 · 无 CFG · euler/simple");
             head.appendChild(el("div", "h3img-row")).appendChild(badge);
             const note = el("div", "h3img-note",
-                "pDMD LoRA is guidance-distilled: negative prompt is ignored. Steps 2 recommended; 3-4 only if 2 drifts.");
+                "pDMD LoRA 已做引导蒸馏：负向提示词会被忽略。建议 2 步；仅当 2 步出现漂移时改用 3–4 步。");
             head.appendChild(note);
-            mkNumber(head, "Batch", cfg.image_batch, 1, setNum("image_batch", 1, 16));
-            mkNumber(head, "Seed", cfg.seed, 1, setNum("seed", 0, 2 ** 48));
+            mkNumber(head, "批量张数", cfg.image_batch, 1, setNum("image_batch", 1, 16));
+            mkNumber(head, "随机种子", cfg.seed, 1, setNum("seed", 0, 2 ** 48));
 
-            const gen = section(root, "Generate", true);
-            mkSelect(gen, "Model", O.image_unets || [], cfg.image_unet, setStr("image_unet"));
-            mkSelect(gen, "Text encoder", O.clips || [], cfg.clip_name, setStr("clip_name"));
-            mkSelect(gen, "Image VAE", O.image_vaes || [], cfg.image_vae, setStr("image_vae"));
+            const gen = section(root, "生成", true);
+            mkSelect(gen, "扩散模型", O.image_unets || [], cfg.image_unet, setStr("image_unet"));
+            mkSelect(gen, "文本编码器", O.clips || [], cfg.clip_name, setStr("clip_name"));
+            mkSelect(gen, "图像 VAE", O.image_vaes || [], cfg.image_vae, setStr("image_vae"));
             mkSelect(gen, "pDMD LoRA", O.image_loras || ["none"], cfg.image_lora, setStr("image_lora"));
-            mkNumber(gen, "LoRA strength", cfg.image_lora_strength, 0.05, setNum("image_lora_strength", 0, 2));
-            mkNumber(gen, "Steps", cfg.image_steps, 1, setNum("image_steps", 1, 6));
-            mkNumber(gen, "Shift (video)", cfg.image_shift_video, 0.5, setNum("image_shift_video", 1, 100));
-            mkNumber(gen, "Width", cfg.image_width, 16, setNum("image_width", 256, 4096));
-            mkNumber(gen, "Height", cfg.image_height, 16, setNum("image_height", 256, 4096));
+            mkNumber(gen, "LoRA 强度", cfg.image_lora_strength, 0.05, setNum("image_lora_strength", 0, 2));
+            mkNumber(gen, "步数", cfg.image_steps, 1, setNum("image_steps", 1, 6));
+            mkNumber(gen, "Shift（视频）", cfg.image_shift_video, 0.5, setNum("image_shift_video", 1, 100));
+            mkNumber(gen, "宽度", cfg.image_width, 16, setNum("image_width", 256, 4096));
+            mkNumber(gen, "高度", cfg.image_height, 16, setNum("image_height", 256, 4096));
 
-            const pr = section(root, "Prompt (shared injection registry)", true);
-            mkSelect(pr, "Preset", Object.keys(O.animations || {}), cfg.prompt_preset, setStr("prompt_preset"));
-            mkSelect(pr, "Style", Object.keys(O.styles || {}), cfg.style_preset, setStr("style_preset"));
-            mkSelect(pr, "Backdrop", Object.keys(O.backdrops || {}), cfg.backdrop_preset, setStr("backdrop_preset"));
-            mkSelect(pr, "Camera", Object.keys(O.cameras || {}), cfg.camera_preset, setStr("camera_preset"));
-            mkSelect(pr, "Shot size", Object.keys(O.shot_sizes || {}), cfg.shot_size_preset, setStr("shot_size_preset"));
-            mkText(pr, "Manual prompt", cfg.prompt, setStr("prompt"), true);
+            const pr = section(root, "提示词（共享注入轴）", true);
+            mkSelect(pr, "预设", Object.keys(O.animations || {}), cfg.prompt_preset, setStr("prompt_preset"));
+            mkSelect(pr, "风格", Object.keys(O.styles || {}), cfg.style_preset, setStr("style_preset"));
+            mkSelect(pr, "背景", Object.keys(O.backdrops || {}), cfg.backdrop_preset, setStr("backdrop_preset"));
+            mkSelect(pr, "机位", Object.keys(O.cameras || {}), cfg.camera_preset, setStr("camera_preset"));
+            mkSelect(pr, "景别", Object.keys(O.shot_sizes || {}), cfg.shot_size_preset, setStr("shot_size_preset"));
+            mkText(pr, "手动提示词", cfg.prompt, setStr("prompt"), true);
 
-            const mt = section(root, "Matte & sheet", false);
-            mkSelect(mt, "BG removal", O.bg_models || [], cfg.bg_removal_model, setStr("bg_removal_model"));
-            mkNumber(mt, "Edge softness", cfg.edge_softness, 0.01, setNum("edge_softness", 0, 0.5));
-            mkNumber(mt, "Spill supp.", cfg.spill_suppression, 0.05, setNum("spill_suppression", 0, 1));
+            const mt = section(root, "抠像与图集", false);
+            mkSelect(mt, "背景移除", O.bg_models || [], cfg.bg_removal_model, setStr("bg_removal_model"));
+            mkNumber(mt, "边缘柔化", cfg.edge_softness, 0.01, setNum("edge_softness", 0, 0.5));
+            mkNumber(mt, "溢色抑制", cfg.spill_suppression, 0.05, setNum("spill_suppression", 0, 1));
             const packRow = el("div", "h3img-row");
-            packRow.appendChild(el("label", "", "Pack sheet"));
+            packRow.appendChild(el("label", "", "打包图集"));
             const chk = document.createElement("input");
             chk.type = "checkbox"; chk.checked = cfg.image_pack_sheet;
             chk.addEventListener("change", () => { cfg.image_pack_sheet = chk.checked; save(); });
             packRow.appendChild(chk);
             mt.appendChild(packRow);
-            mkNumber(mt, "Sheet columns", cfg.sheet_columns, 1, setNum("sheet_columns", 1, 16));
+            mkNumber(mt, "图集列数", cfg.sheet_columns, 1, setNum("sheet_columns", 1, 16));
             const coexistRow2 = el("div", "h3img-row");
             coexistRow2.appendChild(el("label", "", "游戏共存"));
             const chkCo = document.createElement("input");
@@ -217,19 +220,19 @@ app.registerExtension({
             mt.appendChild(el("div", "h3img-note",
                 "勾选后每次生成完自动卸载全部模型，把显存还给游戏（下次生成重新加载）。建议配合 --reserve-vram 8 启动。"));
 
-            const conn = section(root, "Connect", false);
+            const conn = section(root, "接线说明", false);
             conn.appendChild(el("div", "h3img-note",
-                "edit_image_1..3: reference/edit inputs (<Picture 1..n>). external_mask overrides matting. " +
-                "Output images_rgba feed the video studio's ref_image_1 or the sheet export."));
+                "edit_image_1..3：参考 / 编辑输入（对应提示词里的 <Picture 1..n>）；external_mask 优先于抠像设置。" +
+                "输出 images_rgba 可接视频工作室的 ref_image_1，或直接用于图集导出。"));
 
             // ================= PREVIEW (adjustable height) =================
-            const prev = section(root, "Preview", true);
+            const prev = section(root, "预览", true);
             const prevRow = el("div", "h3img-row");
-            prevRow.appendChild(el("label", "", "Preview height"));
+            prevRow.appendChild(el("label", "", "预览高度"));
             const sldH = document.createElement("input");
             sldH.type = "range"; sldH.min = "48"; sldH.max = "640"; sldH.step = "8";
             sldH.value = String(cfg.preview_height); sldH.style.flex = "1";
-            const btnCollapse = el("button", "h3img-btn", "⬆ 收起");
+            const btnCollapse = el("button", "h3img-btn", "展开 ⬆");
             btnCollapse.style.padding = "2px 8px";
             const prevBox = el("div");
             const applyH = (h) => {
@@ -237,7 +240,7 @@ app.registerExtension({
                 prevBox.style.height = `${h}px`;
                 const inner = prevBox.querySelector(".h3img-strip");
                 if (inner) inner.style.height = `${h}px`;
-                btnCollapse.textContent = h <= 48 ? "⬆ 展开" : `⬇ ${h}px`;
+                btnCollapse.textContent = h <= 48 ? "展开 ⬆" : `收起 ⬇ ${h}px`;
                 save();
             };
             sldH.addEventListener("input", () => applyH(Number(sldH.value)));
@@ -286,11 +289,3 @@ app.registerExtension({
         });
     },
 });
-
-api.addEventListener("executed", (detail) => {
-    const info = detail.detail?.output?.h3anim_image?.[0];
-    if (!info) return;
-    // backend logs timing; the UI badge area can be extended here later
-});
-
-api.addEventListener("execution_error", () => IMG_FAIL_HOOKS.forEach((fn) => fn()));

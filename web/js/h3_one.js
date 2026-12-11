@@ -803,6 +803,21 @@ function injectStyles() {
             flex-direction: column; align-items: stretch; gap: 5px; padding: 6px;
         }
         .h3a-range { width: 100%; accent-color: #60a5fa; cursor: pointer; }
+        .h3a-confirm {
+            display: flex; align-items: center; gap: 8px; padding: 7px 10px; margin-top: 6px;
+            background: #1c1520; border: 1px solid #7f1d1d; border-radius: 6px;
+            color: #fecaca; font-size: 11px; line-height: 1.45;
+        }
+        .h3a-confirm > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .h3a-confirm .h3a-btn { flex: 0 0 auto; }
+        .h3a-empty {
+            display: flex; flex-direction: column; align-items: center; gap: 3px;
+            padding: 16px 12px; text-align: center;
+        }
+        .h3a-empty-t { color: #94a3b8; font-size: 11px; font-weight: 600; }
+        .h3a-empty-h { color: #64748b; font-size: 10px; line-height: 1.55; max-width: 48ch; }
+        .h3a-empty-loading { animation: h3a-pulse 1.2s ease-in-out infinite; }
+        @keyframes h3a-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
     `;
     document.head.appendChild(style);
 }
@@ -1046,6 +1061,13 @@ app.registerExtension({
             f.append(l, inputEl);
             return f;
         };
+        // 统一空态：标题 + 下一步提示（替代散落的一行灰字）
+        const emptyState = (title, hint) => {
+            const d = el("div", "h3a-empty");
+            d.appendChild(el("div", "h3a-empty-t", title));
+            if (hint) d.appendChild(el("div", "h3a-empty-h", hint));
+            return d;
+        };
         const mkSelect = (items, current, onChange) => {
             const s = stopKeys(el("select", "h3a-sel"));
             const fill = (list, cur) => {
@@ -1176,7 +1198,7 @@ app.registerExtension({
                 btnRestore.textContent = n ? `↺ ${n}` : "↺";
                 btnRestore.style.opacity = n ? "" : 0.45;
             };
-            btnRestore.onclick = (e) => {
+            btnRestore.onclick = async (e) => {
                 if (!hiddenArr || !hiddenArr.length) return;
                 if (e && e.shiftKey) {
                     // Shift+点击：只恢复最近隐藏的一个
@@ -1185,7 +1207,7 @@ app.registerExtension({
                     refresh();
                     return;
                 }
-                if (!confirm(`恢复 ${hiddenArr.length} 个已隐藏项到列表？`)) return;
+                if (!(await inlineConfirm(`恢复 ${hiddenArr.length} 个已隐藏预设到列表？`))) return;
                 hiddenArr.length = 0;
                 syncConfig();
                 refresh();
@@ -1538,7 +1560,7 @@ app.registerExtension({
             queueList.innerHTML = "";
             const q = Array.isArray(cfg.batch_queue) ? cfg.batch_queue : [];
             if (!q.length) {
-                queueList.appendChild(el("div", "h3a-lbl", "（队列为空）"));
+                queueList.appendChild(emptyState("队列为空", "用「＋ 加入标签组」或「＋ 全类入队」把预设加入批量队列，再点 ▶ Generate"));
                 return;
             }
             q.forEach((item, i) => {
@@ -1852,10 +1874,10 @@ app.registerExtension({
             syncConfig();
         };
         sldPrevH.oninput = () => applyPrevH(Number(sldPrevH.value));
-        const btnPrevCollapse = el("button", "h3a-btn", "Preview: 225px");
+        const btnPrevCollapse = el("button", "h3a-btn", `预览: ${studio.previewHeight}px`);
         btnPrevCollapse.type = "button";
         const renderPrevBtn = () => {
-            btnPrevCollapse.textContent = studio.previewHeight <= 48 ? "Preview: ⬆" : `Preview: ${studio.previewHeight}px`;
+            btnPrevCollapse.textContent = studio.previewHeight <= 48 ? "预览: 展开 ⬆" : `预览: ${studio.previewHeight}px ⬇`;
         };
         renderPrevBtn();
         btnPrevCollapse.onclick = () => {
@@ -1930,10 +1952,10 @@ app.registerExtension({
                 cfg.sequence = [];
                 loadPreviewInfo(res, true);
                 histNav.curId = it.id;
-                navLabel.textContent = `${it.asset_name} / ${it.action_tag} · ${it.prompt_preset || "Custom"}`;
+                navLabel.textContent = `${it.asset_name} / ${it.action_tag} · ${it.prompt_preset || "自定义"}`;
                 statusTxt.textContent = `✅ 已从磁盘加载 ${it.asset_name}/${it.action_tag}！`;
             } else {
-                statusTxt.textContent = `历史记录加载错误：${res.error}`;
+                statusTxt.textContent = `历史记录加载失败：${res.error}（点 🔄 重试）`;
             }
         };
 
@@ -2032,7 +2054,7 @@ app.registerExtension({
             batchList.innerHTML = "";
             const items = Array.isArray(studio.batchItems) ? studio.batchItems : [];
             if (!items.length) {
-                batchList.appendChild(el("div", "h3a-lbl", "（尚无批量结果，先运行一次队列）"));
+                batchList.appendChild(emptyState("尚无批量结果", "运行一次队列后，这里会列出每个预设的产出，可批量导出"));
                 return;
             }
             items.forEach((it, i) => {
@@ -2068,7 +2090,7 @@ app.registerExtension({
             if (d.ok) {
                 statusTxt.textContent = `已导出 ${d.count} 个标签组 → ${d.export_dir}`;
             } else {
-                statusTxt.textContent = `批量导出错误：${d.error}`;
+                statusTxt.textContent = `批量导出失败：${d.error}（检查输出目录与磁盘空间）`;
             }
         };
         btnBatchAll.onclick = () => doBatchExport(true);
@@ -2116,6 +2138,7 @@ app.registerExtension({
         histTop.append(el("span", "", "Recent Generations"), histTopR);
 
         // ---- 批量操作栏 ----
+        let batchBusy = false;   // 防重复提交
         const batchBar = el("div", "h3a-row");
         batchBar.style.cssText = "gap:5px;padding:4px 6px;background:#0f1219;border:1px solid #232836;border-radius:5px;";
         const selCnt = el("span", "", "已选 0"); selCnt.style.cssText = "font-size:10px;color:#94a3b8;min-width:56px;";
@@ -2147,28 +2170,39 @@ app.registerExtension({
             }
         };
         btnBatchStar.onclick = async () => {
-            if (!histSel.size) return;
-            await batchPost("/h3anim/history_star", { starred: true });
+            if (!histSel.size || batchBusy) return;
+            batchBusy = true;
+            try {
+                await batchPost("/h3anim/history_star", { starred: true });
+            } finally { batchBusy = false; }
             statusTxt.textContent = `已标星 ${histSel.size} 条记录`;
             refreshHistoryList();
         };
         btnBatchUnstar.onclick = async () => {
-            if (!histSel.size) return;
-            await batchPost("/h3anim/history_star", { starred: false });
+            if (!histSel.size || batchBusy) return;
+            batchBusy = true;
+            try {
+                await batchPost("/h3anim/history_star", { starred: false });
+            } finally { batchBusy = false; }
             statusTxt.textContent = `已取消 ${histSel.size} 条标星`;
             refreshHistoryList();
         };
         btnBatchDel.onclick = async () => {
-            if (!histSel.size) return;
+            if (!histSel.size || batchBusy) return;
             const starredN = histAllItems.filter((it) => histSel.has(it.id) && it.starred).length;
-            const warn = starredN ? `（其中 ${starredN} 条是标星收藏）` : "";
-            if (!confirm(`确认删除选中的 ${histSel.size} 条历史记录？${warn}\n不可恢复。`)) return;
-            const deletingCurrent = histNav.curId && histSel.has(histNav.curId);
-            await batchPost("/h3anim/history_delete");
-            histSel.clear();
-            if (deletingCurrent) {
-                histNav.curId = null;
-                navLabel.textContent = "当前：（原记录已删除）";
+            const warn = starredN ? `（含标星 ${starredN} 条）` : "";
+            if (!(await inlineConfirm(`删除选中的 ${histSel.size} 条历史记录${warn}？不可恢复`))) return;
+            batchBusy = true;
+            try {
+                const deletingCurrent = histNav.curId && histSel.has(histNav.curId);
+                await batchPost("/h3anim/history_delete");
+                histSel.clear();
+                if (deletingCurrent) {
+                    histNav.curId = null;
+                    navLabel.textContent = "当前：（原记录已删除）";
+                }
+            } finally {
+                batchBusy = false;
             }
             refreshHistoryList();
         };
@@ -2211,6 +2245,38 @@ app.registerExtension({
         footBtns.append(btnFootRun, btnFootExp);
         footer.append(statusTxt, footBtns);
         root.appendChild(footer);
+
+        // 面板内确认条：替代阻塞式 confirm()，Promise 化，Esc 取消
+        const confirmHost = el("div");
+        confirmHost.style.display = "none";
+        root.insertBefore(confirmHost, footer);
+        let confirmResolve = null;
+        const closeConfirm = (val) => {
+            confirmHost.style.display = "none";
+            confirmHost.innerHTML = "";
+            document.removeEventListener("keydown", onConfirmEsc, true);
+            const r = confirmResolve;
+            confirmResolve = null;
+            if (r) r(val);
+        };
+        const onConfirmEsc = (e) => {
+            if (e.key === "Escape") { e.stopPropagation(); closeConfirm(false); }
+        };
+        const inlineConfirm = (message) => {
+            closeConfirm(false);   // 先关闭未决的旧确认（旧 Promise 得到 false）
+            confirmHost.style.display = "";
+            const bar = el("div", "h3a-confirm");
+            bar.appendChild(el("span", "", message));
+            const yes = el("button", "h3a-btn danger", "确认"); yes.type = "button";
+            const no = el("button", "h3a-btn", "取消"); no.type = "button";
+            yes.onclick = () => closeConfirm(true);
+            no.onclick = () => closeConfirm(false);
+            bar.append(yes, no);
+            confirmHost.appendChild(bar);
+            document.addEventListener("keydown", onConfirmEsc, true);
+            yes.focus();
+            return new Promise((res) => { confirmResolve = res; });
+        };
 
         // Refresh DOM elements from internal config
         const refreshUIFromConfig = () => {
@@ -2364,7 +2430,10 @@ app.registerExtension({
 
         const histPageItems = () => (window.__h3aHistPageItems || []);
         const refreshHistoryList = async () => {
-            histList.innerHTML = "<div style='color:#94a3b8;padding:8px;'>正在从磁盘加载历史记录...</div>";
+            histList.innerHTML = "";
+            const loading = emptyState("正在加载历史记录…", "从磁盘读取索引与缩略图");
+            loading.classList.add("h3a-empty-loading");
+            histList.appendChild(loading);
             try {
                 const r = await api.fetchApi("/h3anim/history");
                 const d = await r.json();
@@ -2388,10 +2457,13 @@ app.registerExtension({
                 histList.innerHTML = "";
                 histList.className = histLayout === "grid" ? "h3a-hist-grid" : "h3a-hist-list";
                 if (!pageItems.length) {
-                    const msg = histFilter === "star_only" ? "没有标星的生成记录（☆ 点卡片上的星标收藏）"
-                        : histFilter === "hide_star" ? "没有普通记录（收藏的都被隐藏了）"
-                        : "磁盘上未找到缓存的生成记录。";
-                    histList.innerHTML = `<div style='color:#64748b;padding:12px;text-align:center;'>${msg}</div>`;
+                    histList.innerHTML = "";
+                    const et = histFilter === "star_only"
+                        ? ["没有标星记录", "在记录卡片上点 ☆ 收藏；标星的不会被自动清理"]
+                        : histFilter === "hide_star"
+                        ? ["没有普通记录", "收藏项都被隐藏了 —— 点上方「全部」可显示全部"]
+                        : ["还没有生成记录", "运行一次生成后，记录会保存在这里（历史数量已不设上限）"];
+                    histList.appendChild(emptyState(et[0], et[1]));
                     return;
                 }
                 const isGrid = histLayout === "grid";
@@ -2441,8 +2513,8 @@ app.registerExtension({
                     const btnDelH = el("button", "h3a-btn danger", "✕"); btnDelH.type = "button";
                     btnDelH.title = "删除这条记录（不可恢复）";
                     btnDelH.onclick = async () => {
-                        const warn = it.starred ? "⚠ 这是标星收藏记录\n" : "";
-                        if (!confirm(`删除历史记录\n${it.asset_name} / ${it.action_tag}\n（${it.frames}f · seed ${it.seed}）\n${warn}\n删除后不可恢复。`)) return;
+                        const warn = it.starred ? "⚠ 标星收藏 · " : "";
+                        if (!(await inlineConfirm(`删除 ${warn}${it.asset_name} / ${it.action_tag}（${it.frames}f · seed ${it.seed}）？不可恢复`))) return;
                         await api.fetchApi("/h3anim/history_delete", {
                             method: "POST", headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ history_id: it.id }),
@@ -2470,7 +2542,8 @@ app.registerExtension({
                     histList.appendChild(card);
                 });
             } catch (e) {
-                histList.innerHTML = `<div style='color:#fca5a5;padding:8px;'>错误：${e}</div>`;
+                histList.innerHTML = "";
+                histList.appendChild(emptyState(`历史加载失败：${e}`, "检查 ComfyUI 服务是否在运行，然后点 🔄 重试"));
             }
         };
 
@@ -2478,7 +2551,7 @@ app.registerExtension({
         btnHistClear.onclick = async () => {
             const n = histAllItems.length;
             const starredN = histAllItems.filter((it) => it.starred).length;
-            if (!confirm(`清空全部历史记录？\n当前视图 ${n} 条（标星 ${starredN} 条会保留）\n磁盘文件将被删除，不可恢复。`)) return;
+            if (!(await inlineConfirm(`清空全部历史 ${n} 条（标星 ${starredN} 条保留）？磁盘文件删除后不可恢复`))) return;
             await api.fetchApi("/h3anim/history_delete", {
                 method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ history_id: "__ALL__" }),
@@ -2747,7 +2820,7 @@ app.registerExtension({
             if (d.ok && Array.isArray(d.indices)) {
                 cfg.sequence = d.indices.map((i) => ({ idx: i, dx: 0, dy: 0 }));
                 studio.cursor = 0; refreshStrips(); drawFrame();
-            } else statusTxt.textContent = `自动循环错误：${d.error}`;
+            } else statusTxt.textContent = `自动循环失败：${d.error}（先生成或载入一条记录）`;
         };
 
         btnMvL.onclick = () => {
@@ -2789,7 +2862,7 @@ app.registerExtension({
             });
             const d = await r.json();
             if (d.ok) loadPreviewInfo(d, true);
-            else statusTxt.textContent = `重新抠像错误：${d.error}`;
+            else statusTxt.textContent = `重新抠像失败：${d.error}（检查抠像设置后重试）`;
         };
 
         const doExport = async (mirrored = false) => {
@@ -2803,7 +2876,7 @@ app.registerExtension({
                 body: JSON.stringify(payload),
             });
             const d = await r.json();
-            if (!d.ok) { statusTxt.textContent = `导出错误：${d.error}`; return; }
+            if (!d.ok) { statusTxt.textContent = `导出失败：${d.error}（检查输出路径与磁盘空间）`; return; }
             statusTxt.textContent = batchMode
                 ? `✅ 已导出 ${d.count} 个标签组 → ${d.export_dir}`
                 : `✅ 已保存 ${d.run_prefix}_sheet.png + JSON（${d.saved_count} 个文件）`;
