@@ -933,6 +933,7 @@ app.registerExtension({
             sampler_name: saved.sampler_name || "res_multistep",
             scheduler: saved.scheduler || "simple",
             sparse_attention: saved.sparse_attention || "sla",
+            turbo_recipe: saved.turbo_recipe || "manual",
             game_coexist: Boolean(saved.game_coexist),
             preview_height: Number(saved.preview_height ?? 225),
             preview_height_last: Number(saved.preview_height_last ?? 225),
@@ -1705,10 +1706,19 @@ app.registerExtension({
         detModels.appendChild(el("summary", "", "Models (UNET / CLIP / VAE / LoRA)"));
         const detModelsBody = el("div", "h3a-details-body");
         const selMode = mkSelect([["Reference to Video (Ref2VA)", "Reference to Video (Ref2VA)"], ["Image to Video (FL2VA)", "Image to Video (FL2VA)"]], cfg.mode, (v) => cfg.mode = v);
-        const selUnet = mkSelect([], cfg.unet_name, (v) => cfg.unet_name = v);
+        const selUnet = mkSelect([], cfg.unet_name, (v) => { cfg.unet_name = v; bumpRecipe(); });
         const selClip = mkSelect([], cfg.clip_name, (v) => cfg.clip_name = v);
         const selVae = mkSelect([], cfg.video_vae_name, (v) => cfg.video_vae_name = v);
-        const selLora = mkSelect(["none"], cfg.lora_name, (v) => cfg.lora_name = v);
+        // 手动改动配方覆盖的任一参数 → 配方自动弹回"手动"，
+        // 否则后端会在生成时按 cfg.turbo_recipe 把手改值又盖回去
+        let selRecipe = null;
+        const bumpRecipe = () => {
+            if (selRecipe && cfg.turbo_recipe && cfg.turbo_recipe !== "manual") {
+                cfg.turbo_recipe = "manual";
+                selRecipe.value = "manual";
+            }
+        };
+        const selLora = mkSelect(["none"], cfg.lora_name, (v) => { cfg.lora_name = v; bumpRecipe(); });
         const sldLora = mkSlider(-2, 2, 0.05, cfg.lora_strength, (v) => cfg.lora_strength = v);
         const loraGrid = el("div", "h3a-grid2");
         loraGrid.append(mkField("LoRA", selLora), mkField("LoRA Strength", sldLora.input, sldLora.badge));
@@ -1720,19 +1730,88 @@ app.registerExtension({
         const detSampBody = el("div", "h3a-details-body");
         const sampGrid1 = el("div", "h3a-grid3");
         const inpSteps = stopKeys(el("input", "h3a-inp")); inpSteps.type = "number"; inpSteps.value = cfg.steps;
-        inpSteps.onchange = () => { cfg.steps = Number(inpSteps.value) || 8; syncConfig(); };
-        const selSamp = mkSelect(["res_multistep", "euler", "uni_pc", "dpmpp_2m", "lcm"], cfg.sampler_name, (v) => cfg.sampler_name = v);
-        const selSched = mkSelect(["simple", "normal", "karras", "beta"], cfg.scheduler, (v) => cfg.scheduler = v);
+        inpSteps.onchange = () => { cfg.steps = Number(inpSteps.value) || 8; bumpRecipe(); syncConfig(); };
+        const selSamp = mkSelect(["res_multistep", "euler", "uni_pc", "dpmpp_2m", "lcm"], cfg.sampler_name, (v) => { cfg.sampler_name = v; bumpRecipe(); });
+        const selSched = mkSelect(["simple", "normal", "karras", "beta", "piflow"], cfg.scheduler, (v) => { cfg.scheduler = v; bumpRecipe(); });
         sampGrid1.append(mkField("Steps", inpSteps), mkField("Sampler", selSamp), mkField("Scheduler", selSched));
 
         const sampGrid2 = el("div", "h3a-grid3");
-        const selSparse = mkSelect(["sla", "vsa", "sol-attn", "none"], cfg.sparse_attention, (v) => cfg.sparse_attention = v);
+        const selSparse = mkSelect(["sla", "vsa", "sol-attn", "none"], cfg.sparse_attention, (v) => { cfg.sparse_attention = v; bumpRecipe(); });
         const inpKeep = stopKeys(el("input", "h3a-inp")); inpKeep.type = "number"; inpKeep.step = 0.5; inpKeep.value = cfg.sparse_keep_percent;
         inpKeep.onchange = () => { cfg.sparse_keep_percent = Number(inpKeep.value) || 10; syncConfig(); };
         const inpExact = stopKeys(el("input", "h3a-inp")); inpExact.type = "number"; inpExact.value = cfg.exact_frames_override;
         inpExact.onchange = () => { cfg.exact_frames_override = Number(inpExact.value) || 0; syncConfig(); };
         sampGrid2.append(mkField("Sparse Attn", selSparse), mkField("Keep %", inpKeep), mkField("Frames Override", inpExact));
         detSampBody.append(sampGrid1, sampGrid2);
+
+        // 少步蒸馏配方：一键写入 LoRA/步数/采样器/调度器（与后端 TURBO_RECIPES 同步）
+        const TURBO_RECIPES_UI = [
+            ["manual", "关闭（手动）"],
+            ["l2v_ref2v_4", "lightx2v 4步 · Ref2VA"],
+            ["l2v_fl2v_4", "lightx2v 4步 · FL2VA"],
+            ["l2v_fl2v_8", "lightx2v 8步 · FL2VA"],
+            ["pika_ref2va_6", "Pika Flex 6步 · Ref2VA"],
+            ["pih3_dwd_2", "pi-H3 2步 DWD（免VAE）"],
+            ["pih3_dwd_4", "pi-H3 4步 DWD（免VAE）"],
+        ];
+        const RECIPE_LORA_KW = {
+            l2v_ref2v_4: "ref2v_lightx2v_turbo_4step",
+            l2v_fl2v_4: "fl2v_lightx2v_turbo_4step",
+            l2v_fl2v_8: "fl2v_lightx2v_turbo_8step",
+            pika_ref2va_6: "pika_h3_flex_ref2va",
+            pih3_dwd_2: "pi_h3_1_5_2step_dwd_adapter_int8_convrot",
+            pih3_dwd_4: "pi_h3_1_5_4step_dwd_adapter_int8_convrot",
+        };
+        const RECIPE_STEPS = { l2v_ref2v_4: 4, l2v_fl2v_4: 4, l2v_fl2v_8: 8, pika_ref2va_6: 6, pih3_dwd_2: 2, pih3_dwd_4: 4 };
+        // pi-H3 额外要求：官方 fl2va base + pi-Flow 调度器 + dense（适配器只在该 base 上训练）
+        const RECIPE_EXTRA = {
+            pih3_dwd_2: { unet: "minimax_h3_fl2va_pruned_int8_convrot", scheduler: "piflow", sparse: "none" },
+            pih3_dwd_4: { unet: "minimax_h3_fl2va_pruned_int8_convrot", scheduler: "piflow", sparse: "none" },
+        };
+        const applyRecipe = (key) => {
+            const meta = TURBO_RECIPES_UI.find(([k]) => k === key);
+            if (!meta || key === "manual") {
+                statusTxt.textContent = "配方已关闭：使用下方手动采样设置";
+                return;
+            }
+            const label = meta[1];
+            const kw = RECIPE_LORA_KW[key];
+            const steps = RECIPE_STEPS[key];
+            const extra = RECIPE_EXTRA[key] || {};
+            const samp = key === "pika_ref2va_6" ? "lcm" : "euler";
+            const sched = extra.scheduler || "simple";
+            const opt = [...selLora.options].find((o) => o.value.includes(kw));
+            if (opt) {
+                selLora.value = opt.value;
+                cfg.lora_name = opt.value;
+            }
+            cfg.lora_strength = 1.0;
+            if (sldLora.input) { sldLora.input.value = "1"; if (sldLora.badge) sldLora.badge.textContent = "1.00"; }
+            cfg.steps = steps; inpSteps.value = steps;
+            cfg.sampler_name = samp; selSamp.value = samp;
+            cfg.scheduler = sched; selSched.value = sched;
+            let baseOk = true;
+            if (extra.unet) {
+                const uo = [...selUnet.options].find((o) => o.value.includes(extra.unet));
+                if (uo) { selUnet.value = uo.value; cfg.unet_name = uo.value; } else { baseOk = false; }
+            }
+            if (extra.sparse) { cfg.sparse_attention = extra.sparse; selSparse.value = extra.sparse; }
+            syncConfig();
+            if (!opt || !baseOk) {
+                const miss = [!opt ? "LoRA" : null, !baseOk ? "基础模型" : null].filter(Boolean).join("、");
+                statusTxt.textContent = `配方「${label}」缺 ${miss}，仅更新了采样参数（先下载后再套用）`;
+            } else {
+                statusTxt.textContent = `已套用配方「${label}」：${opt.value} · ${steps} 步 · ${samp}/${sched}`;
+            }
+        };
+        selRecipe = mkSelect(TURBO_RECIPES_UI, cfg.turbo_recipe || "manual", (v) => {
+            cfg.turbo_recipe = v;
+            applyRecipe(v);
+        });
+        selRecipe.title = "一键套用已验证的少步蒸馏组合（LoRA + 步数 + 采样器 + 调度器）；改动任一手动参数会自动弹回「关闭」";
+        const recRow = el("div", "h3a-grid3");
+        recRow.append(mkField("少步配方", selRecipe));
+        detSampBody.append(recRow);
         detSamp.appendChild(detSampBody);
 
         // 游戏共存模式：队列结束自动卸载全部模型，把显存还给游戏

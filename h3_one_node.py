@@ -37,6 +37,49 @@ _LOOP_RULE_TEXT = (
     "loops seamlessly back to the start."
 )
 
+# 少步蒸馏配方（本地已验证的组合，来自 舞蹈动链_H3_4步8步 / PikaH3 工作流）
+# lora = 文件名子串匹配；steps/sampler/scheduler 覆盖手动设置；CFG 恒为 1.0（蒸馏模型无负向）
+TURBO_RECIPES: dict[str, dict | None] = {
+    "manual": None,
+    "l2v_ref2v_4": {
+        "label": "lightx2v 4步 · Ref2VA",
+        "lora": "ref2v_lightx2v_turbo_4step",
+        "steps": 4, "sampler": "euler", "scheduler": "simple",
+    },
+    "l2v_fl2v_4": {
+        "label": "lightx2v 4步 · FL2VA",
+        "lora": "fl2v_lightx2v_turbo_4step",
+        "steps": 4, "sampler": "euler", "scheduler": "simple",
+    },
+    "l2v_fl2v_8": {
+        "label": "lightx2v 8步 · FL2VA",
+        "lora": "fl2v_lightx2v_turbo_8step",
+        "steps": 8, "sampler": "euler", "scheduler": "simple",
+    },
+    "pika_ref2va_6": {
+        "label": "Pika Flex 6步 · Ref2VA",
+        "lora": "pika_h3_flex_ref2va",
+        "steps": 6, "sampler": "lcm", "scheduler": "simple",
+    },
+    # pi-H3（LakonLab，需 ComfyUI-piFlow 节点 + pi-H3 适配器）：
+    # 适配器只在官方 fl2va base 上训练 → 强制 unet；DWD 直接预测像素，免 VAE 解码；
+    # 走 pi-Flow Scheduler（BasicScheduler 表达不了其时间表）；官方建议 dense 或 Spark 稀疏注意力
+    "pih3_dwd_2": {
+        "label": "pi-H3 2步 DWD（免VAE）",
+        "lora": "pi_h3_1_5_2step_dwd_adapter_int8_convrot",
+        "unet": "minimax_h3_fl2va_pruned_int8_convrot",
+        "steps": 2, "sampler": "euler", "scheduler": "piflow",
+        "loader": "lakonlab", "sigma_shift": (12.0, 3.0), "dense": True, "dwd": True,
+    },
+    "pih3_dwd_4": {
+        "label": "pi-H3 4步 DWD（免VAE）",
+        "lora": "pi_h3_1_5_4step_dwd_adapter_int8_convrot",
+        "unet": "minimax_h3_fl2va_pruned_int8_convrot",
+        "steps": 4, "sampler": "euler", "scheduler": "piflow",
+        "loader": "lakonlab", "sigma_shift": (12.0, 3.0), "dense": True, "dwd": True,
+    },
+}
+
 
 def _load_unet(unet_name: str):
     (base_model,) = _call_core("UNETLoader", unet_name=unet_name, weight_dtype="default")
@@ -1050,7 +1093,8 @@ def export_video_from_cache(node_id: str, state: dict, mirrored: bool = False) -
     }
 
 
-def _build_model(unet_name, sparse_attention, sparse_keep_percent, lora_name, lora_strength):
+def _build_model(unet_name, sparse_attention, sparse_keep_percent, lora_name, lora_strength, recipe=None):
+    recipe = recipe or {}
     model = _load_unet(unet_name)
     if sparse_attention != "none" and "BlockSparseAttention" in nodes.NODE_CLASS_MAPPINGS:
         (model,) = _call_core(
@@ -1067,9 +1111,19 @@ def _build_model(unet_name, sparse_attention, sparse_keep_percent, lora_name, lo
         )
 
     if lora_name and lora_name != "none" and abs(lora_strength) > 1e-4:
-        (model,) = _call_core(
-            "LoraLoaderModelOnly", model=model, lora_name=lora_name, strength_model=lora_strength
-        )
+        if recipe.get("loader") == "lakonlab" and "Load LakonLab Adapter" in nodes.NODE_CLASS_MAPPINGS:
+            # pi-H3 适配器带 key 重映射与 DWD 头，必须走专用加载器而非普通 LoRA 节点
+            (model,) = _call_core(
+                "Load LakonLab Adapter",
+                model=model, adapter_name=lora_name, adapter_strength=lora_strength,
+            )
+        else:
+            (model,) = _call_core(
+                "LoraLoaderModelOnly", model=model, lora_name=lora_name, strength_model=lora_strength
+            )
+    if recipe.get("sigma_shift") and "MiniMaxH3SigmaShift" in nodes.NODE_CLASS_MAPPINGS:
+        sh = recipe["sigma_shift"]
+        (model,) = _call_core("MiniMaxH3SigmaShift", model=model, shift_video=sh[0], shift_audio=sh[1])
     return model
 
 
@@ -1152,6 +1206,41 @@ def _encode_one(nid, cfg, opts, bundle, ref_image_1, ref_image_2, ref_image_3,
     steps = int(cfg.get("steps", 8))
     sampler_name = cfg.get("sampler_name", "res_multistep")
     scheduler = cfg.get("scheduler", "simple")
+
+    # 少步蒸馏配方：覆盖 lora/steps/sampler/scheduler/unet（缺件时整体回退手动配置）
+    recipe = TURBO_RECIPES.get(cfg.get("turbo_recipe") or "manual")
+    if recipe:
+        try:
+            _loras = folder_paths.get_filename_list("loras")
+        except Exception:
+            _loras = []
+        _unets = opts.get("unets") or []
+        _lora_hit = next((n for n in _loras if recipe["lora"] in n), None)
+        _unet_hit = None
+        if recipe.get("unet"):
+            _unet_hit = next((n for n in _unets if recipe["unet"] in n), None)
+        if _lora_hit and (not recipe.get("unet") or _unet_hit):
+            lora_name = _lora_hit
+            lora_strength = 1.0
+            steps = recipe["steps"]
+            sampler_name = recipe["sampler"]
+            scheduler = recipe["scheduler"]
+            if _unet_hit:
+                unet_name = _unet_hit
+            if recipe.get("dense"):
+                sparse_attention = "none"
+            if recipe.get("dwd") and mode != "Image to Video (FL2VA)":
+                print("[H3Anim] pi-H3 recipe is trained for text/first/last-frame conditioning; "
+                      "Ref2VA (reference images) is untested with it — expect drift")
+        else:
+            missing = []
+            if not _lora_hit:
+                missing.append(f"LoRA~'{recipe['lora']}'")
+            if recipe.get("unet") and not _unet_hit:
+                missing.append(f"UNET~'{recipe['unet']}'")
+            print(f"[H3Anim] recipe '{cfg.get('turbo_recipe')}': missing {', '.join(missing)} "
+                  f"— running with manual settings")
+            recipe = None
     sparse_attention = cfg.get("sparse_attention", "sla")
     sparse_keep_percent = float(cfg.get("sparse_keep_percent", 10.0))
     seed = int(cfg.get("seed", 123456))
@@ -1202,11 +1291,12 @@ def _encode_one(nid, cfg, opts, bundle, ref_image_1, ref_image_2, ref_image_3,
         }
 
     t0 = time.perf_counter()
-    model_key = (unet_name, sparse_attention, round(sparse_keep_percent, 2), lora_name, round(lora_strength, 4))
+    model_key = (unet_name, sparse_attention, round(sparse_keep_percent, 2), lora_name, round(lora_strength, 4),
+                 cfg.get("turbo_recipe") or "")
     if model_cache.get("key") == model_key:
         model = model_cache["model"]
     else:
-        model = _build_model(unet_name, sparse_attention, sparse_keep_percent, lora_name, lora_strength)
+        model = _build_model(unet_name, sparse_attention, sparse_keep_percent, lora_name, lora_strength, recipe=recipe)
         model_cache["key"] = model_key
         model_cache["model"] = model
     clip = _get_cached_clip(clip_name)
@@ -1264,6 +1354,7 @@ def _encode_one(nid, cfg, opts, bundle, ref_image_1, ref_image_2, ref_image_3,
         "sampler_name": sampler_name,
         "scheduler": scheduler,
         "steps": steps,
+        "dwd": bool(recipe and recipe.get("dwd")),
         "gen_key": gen_key,
         "is_new": True,
         "gen_parts": [f"load {t_load:.1f}s", f"cond {t_cond:.1f}s"],
@@ -1276,7 +1367,15 @@ def _sample_one(job):
     (noise,) = _call_core("RandomNoise", noise_seed=job["seed"])
     (guider,) = _call_core("BasicGuider", model=job["model"], conditioning=job["positive"])
     (sampler,) = _call_core("KSamplerSelect", sampler_name=job["sampler_name"])
-    (sigmas,) = _call_core("BasicScheduler", model=job["model"], scheduler=job["scheduler"], steps=job["steps"], denoise=1.0)
+    if job.get("scheduler") == "piflow" and "pi-Flow Scheduler" in nodes.NODE_CLASS_MAPPINGS:
+        # pi-Flow v2 时间表（max_raw_t / final_step_size_scale），BasicScheduler 表达不了
+        (sigmas,) = _call_core(
+            "pi-Flow Scheduler",
+            model=job["model"], steps=job["steps"],
+            min_raw_t=0.0, max_raw_t=1.0, final_step_size_scale=0.5,
+        )
+    else:
+        (sigmas,) = _call_core("BasicScheduler", model=job["model"], scheduler=job["scheduler"], steps=job["steps"], denoise=1.0)
     sampled_latent, _ = _call_core(
         "SamplerCustomAdvanced",
         noise=noise,
@@ -1288,8 +1387,12 @@ def _sample_one(job):
     job["gen_parts"].append(f"sample {time.perf_counter() - t0:.1f}s")
 
     t0 = time.perf_counter()
-    (raw_images,) = _call_core("VAEDecode", samples=sampled_latent, vae=job["vae"])
-    job["gen_parts"].append(f"vae {time.perf_counter() - t0:.1f}s")
+    if job.get("dwd") and "DWD Decode" in nodes.NODE_CLASS_MAPPINGS:
+        # DWD：适配器在最后一步直接把像素编码进 latent，免 VAE 解码
+        (raw_images,) = _call_core("DWD Decode", samples=sampled_latent)
+    else:
+        (raw_images,) = _call_core("VAEDecode", samples=sampled_latent, vae=job["vae"])
+    job["gen_parts"].append(f"{'dwd' if job.get('dwd') else 'vae'} {time.perf_counter() - t0:.1f}s")
     raw_images = raw_images.detach().cpu()
 
     if len(_RAW_VIDEO_CACHE) >= 2:
