@@ -423,6 +423,8 @@ def load_history_into_node(node_id: str, history_id: str, cfg: dict) -> dict:
     _PENDING_HISTORY[node_id] = history_id
     _LAST_RAW_FOR_NODE.pop(node_id, None)
     _STUDIO_RGBA_CACHE.pop(node_id, None)
+    # 批量结果属于上一次生成，必须一并作废：否则 Export 会拿旧 item_key 去导
+    _BATCH_CACHE.pop(node_id, None)
 
     return {
         "node_id": node_id,

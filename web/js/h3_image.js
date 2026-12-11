@@ -95,6 +95,16 @@ function section(root, title, open) {
     return body;
 }
 
+// 与后端 _pick_image_model / _pick_clip 相同的偏好顺序：
+// 配置为空时先在前端把"下拉会显示的值"写进 cfg，保证所见即所用
+function pickMatch(items, keywords, fallback = "") {
+    for (const kw of keywords) {
+        const hit = (items || []).find((s) => String(s).toLowerCase().includes(kw));
+        if (hit) return hit;
+    }
+    return fallback || ((items && items[0]) || "");
+}
+
 app.registerExtension({
     name: "H3Anim.ImageStudio",
     async nodeCreated(node) {
@@ -180,6 +190,16 @@ app.registerExtension({
             mkNumber(head, "随机种子", cfg.seed, 1, setNum("seed", 0, 2 ** 48));
 
             const gen = section(root, "生成", true);
+            // 空配置先按后端同款偏好挑好，避免"下拉显示 A、后端用 B"
+            if (!cfg.image_unet) { cfg.image_unet = pickMatch(O.image_unets, ["h3_image", "h3-image", "minimax_h3_image"]); save(); }
+            if (!cfg.clip_name) { cfg.clip_name = pickMatch(O.clips, ["qwen3vl_32b", "qwen3vl", "minimax"]); save(); }
+            if (!cfg.image_vae) { cfg.image_vae = pickMatch(O.image_vaes, ["h3_image", "h3-image", "image_vae"]); save(); }
+            if (!cfg.image_lora) {
+                // 默认挂上 pDMD LoRA（工作室的核心配方；与后端缺省行为一致）
+                const cands = (O.image_loras || []).filter((s) => s && s !== "none");
+                cfg.image_lora = cands[0] || "none";
+                save();
+            }
             mkSelect(gen, "扩散模型", O.image_unets || [], cfg.image_unet, setStr("image_unet"));
             mkSelect(gen, "文本编码器", O.clips || [], cfg.clip_name, setStr("clip_name"));
             mkSelect(gen, "图像 VAE", O.image_vaes || [], cfg.image_vae, setStr("image_vae"));

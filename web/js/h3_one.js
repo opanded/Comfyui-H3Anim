@@ -1934,28 +1934,35 @@ app.registerExtension({
             "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;";
         navRow.append(btnNavPrev, navLabel, btnNavNext);
 
+        let histLoadBusy = false;
         const loadHistoryEntry = async (it) => {
-            statusTxt.textContent = `正在从磁盘缓存读取 ${it.asset_name}/${it.action_tag}...`;
-            const resp = await api.fetchApi("/h3anim/history_load", {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ node_id: studio.nodeId, history_id: it.id, config: cfg }),
-            });
-            const res = await resp.json();
-            if (res.ok) {
-                if (res.meta) {
-                    cfg.asset_name = res.meta.asset_name || cfg.asset_name;
-                    cfg.action_tag = res.meta.action_tag || cfg.action_tag;
-                    cfg.prompt = res.meta.prompt || cfg.prompt;
-                    cfg.seed = res.meta.seed ?? cfg.seed;
-                    refreshUIFromConfig();
+            if (histLoadBusy) return;   // 防连点：并发 history_load 会让服务端 pending 与界面锚点错位
+            histLoadBusy = true;
+            try {
+                statusTxt.textContent = `正在从磁盘缓存读取 ${it.asset_name}/${it.action_tag}...`;
+                const resp = await api.fetchApi("/h3anim/history_load", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ node_id: studio.nodeId, history_id: it.id, config: cfg }),
+                });
+                const res = await resp.json();
+                if (res.ok) {
+                    if (res.meta) {
+                        cfg.asset_name = res.meta.asset_name || cfg.asset_name;
+                        cfg.action_tag = res.meta.action_tag || cfg.action_tag;
+                        cfg.prompt = res.meta.prompt || cfg.prompt;
+                        cfg.seed = res.meta.seed ?? cfg.seed;
+                        refreshUIFromConfig();
+                    }
+                    cfg.sequence = [];
+                    loadPreviewInfo(res, true);
+                    histNav.curId = it.id;
+                    navLabel.textContent = `${it.asset_name} / ${it.action_tag} · ${it.prompt_preset || "自定义"}`;
+                    statusTxt.textContent = `✅ 已从磁盘加载 ${it.asset_name}/${it.action_tag}！`;
+                } else {
+                    statusTxt.textContent = `历史记录加载失败：${res.error}（点 🔄 重试）`;
                 }
-                cfg.sequence = [];
-                loadPreviewInfo(res, true);
-                histNav.curId = it.id;
-                navLabel.textContent = `${it.asset_name} / ${it.action_tag} · ${it.prompt_preset || "自定义"}`;
-                statusTxt.textContent = `✅ 已从磁盘加载 ${it.asset_name}/${it.action_tag}！`;
-            } else {
-                statusTxt.textContent = `历史记录加载失败：${res.error}（点 🔄 重试）`;
+            } finally {
+                histLoadBusy = false;
             }
         };
 
@@ -2106,6 +2113,7 @@ app.registerExtension({
         let histLayout = "grid";       // "grid" | "list"
         let histPage = 0;
         let histPageSize = 12;
+        let histPageCur = [];          // 当前页条目（闭包，勿挂 window：多节点会串）
         const histSel = new Set();     // 批量选择的 history id
         let histAllItems = [];         // 当前过滤后的全部条目
 
@@ -2428,7 +2436,7 @@ app.registerExtension({
         };
         populateOptions();
 
-        const histPageItems = () => (window.__h3aHistPageItems || []);
+        const histPageItems = () => histPageCur;
         const refreshHistoryList = async () => {
             histList.innerHTML = "";
             const loading = emptyState("正在加载历史记录…", "从磁盘读取索引与缩略图");
@@ -2450,7 +2458,7 @@ app.registerExtension({
                 if (histPage >= pages) histPage = pages - 1;
                 if (histPage < 0) histPage = 0;
                 const pageItems = items.slice(histPage * histPageSize, (histPage + 1) * histPageSize);
-                window.__h3aHistPageItems = pageItems;
+                histPageCur = pageItems;
                 renderPager(total, pages);
                 updateBatchBar();
 
@@ -2743,6 +2751,11 @@ app.registerExtension({
                     });
                     renderQueue();
                 }
+            } else {
+                // 历史载入没有 batch_items：清掉上一次生成的批量结果，
+                // 否则 Export 会按陈旧条目走批量导出并报"无缓存帧"
+                studio.batchItems = [];
+                renderBatchList();
             }
             const bust = info.cache_bust || Date.now();
             let loadedCnt = 0;
