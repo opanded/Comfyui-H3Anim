@@ -951,7 +951,8 @@ app.registerExtension({
             sequence: Array.isArray(saved.sequence) ? saved.sequence : [],
             batch_queue: Array.isArray(saved.batch_queue) ? saved.batch_queue : [],
             fps: Number(saved.fps ?? 12),
-            seam_blend_frames: Number(saved.seam_blend_frames ?? 0),
+            seam_blend_frames: ("seam_v2" in saved) ? Number(saved.seam_blend_frames ?? 4) : 4,
+            seam_v2: true,   // 自适应循环缝合（v2）：旧值来自近乎无效的 v1，一次性迁移到 4f
             stabilize_mode: saved.stabilize_mode || "foot_baseline_center",
             target_char_height: Number(saved.target_char_height ?? 0),
             cell_padding_px: Number(saved.cell_padding_px ?? 16),
@@ -1011,6 +1012,41 @@ app.registerExtension({
         };
         studio.seamCanvas.width = 48;
         studio.seamCanvas.height = 48;
+
+        // 循环缝合预览：与后端 _apply_seam_blend 同一套自适应算法
+        // （首尾帧差 vs 相邻帧运动中位数 → alpha_final），在 64×64 缩略图上估算并缓存
+        const computeSeamAlpha = (list) => {
+            try {
+                const S = 64;
+                const px = (idx) => {
+                    const im = studio.images[idx];
+                    if (!im || !im.complete || !im.naturalWidth) return null;
+                    const c = document.createElement("canvas");
+                    c.width = S; c.height = S;
+                    const g = c.getContext("2d", { willReadFrequently: true });
+                    g.drawImage(im, 0, 0, S, S);
+                    return g.getImageData(0, 0, S, S).data;
+                };
+                const mae = (a, b) => {
+                    let s = 0, n = 0;
+                    for (let i = 0; i < a.length; i += 4) {
+                        s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+                        n += 3;
+                    }
+                    return s / n;
+                };
+                const frames = list.map((x) => px(x.idx));
+                if (frames.some((f) => !f)) return 0;
+                const origErr = mae(frames[frames.length - 1], frames[0]);
+                if (origErr < 1e-6) return 0;
+                const steps = [];
+                for (let i = 1; i < frames.length; i++) steps.push(mae(frames[i], frames[i - 1]));
+                steps.sort((a, b) => a - b);
+                const motion = steps[Math.floor(steps.length / 2)];
+                if (motion <= 1e-6 || origErr <= motion * 1.5) return 0;
+                return Math.max(0, Math.min(0.98, 1 - motion / origErr));
+            } catch { return 0; }
+        };
 
         const syncConfig = () => {
             if (cfgWidget) {
@@ -1925,12 +1961,12 @@ app.registerExtension({
         const inpFps = stopKeys(el("input", "h3a-inp")); inpFps.type = "number"; inpFps.value = cfg.fps; inpFps.style.width = "40px";
         inpFps.title = "播放帧率";
         inpFps.onchange = () => { cfg.fps = Math.max(1, Math.min(60, Number(inpFps.value) || 12)); syncConfig(); };
-        const selSeamBlend = mkSelect([["0", "Seam: 0f"], ["1", "Seam: 1f"], ["2", "Seam: 2f"]], String(cfg.seam_blend_frames), (v) => {
+        const selSeamBlend = mkSelect([["0", "循环缝合: 关"], ["2", "循环缝合: 2f"], ["4", "循环缝合: 4f"], ["6", "循环缝合: 6f"], ["8", "循环缝合: 8f"]], String(cfg.seam_blend_frames), (v) => {
             cfg.seam_blend_frames = Number(v) || 0;
             if (selSeamBlendExp) selSeamBlendExp.value = String(cfg.seam_blend_frames);
             syncConfig();
         });
-        selSeamBlend.title = "循环接缝混合帧数";
+        selSeamBlend.title = "循环缝合：把尾部帧渐变回首帧，回绕帧差≈单帧自然步长（真循环闭合，导出与预览一致）";
         selSeamBlend.style.width = "auto";
         const btnOnion = el("button", "h3a-btn", "🧅"); btnOnion.type = "button"; btnOnion.title = "洋葱皮：叠加前后帧";
         const btnGuides = el("button", "h3a-btn green", "┼"); btnGuides.type = "button"; btnGuides.title = "辅助线：中轴与基线";
@@ -2091,7 +2127,7 @@ app.registerExtension({
         const expGrid2 = el("div", "h3a-grid2");
         const inpRoot = stopKeys(el("input", "h3a-inp")); inpRoot.value = cfg.export_root;
         inpRoot.oninput = () => { cfg.export_root = inpRoot.value; updatePathPreview(); syncConfig(); };
-        const selSeamBlendExp = mkSelect([["0", "Off (0 frames)"], ["1", "Light (1 frame)"], ["2", "Smooth (2 frames)"]], String(cfg.seam_blend_frames), (v) => {
+        const selSeamBlendExp = mkSelect([["0", "循环缝合: 关"], ["2", "2f"], ["4", "4f"], ["6", "6f"], ["8", "8f"]], String(cfg.seam_blend_frames), (v) => {
             cfg.seam_blend_frames = Number(v) || 0;
             selSeamBlend.value = String(cfg.seam_blend_frames);
             syncConfig();
@@ -2707,14 +2743,19 @@ app.registerExtension({
                 }
 
                 let blended = false;
-                if (cfg.seam_blend_frames > 0 && cur.seqPos >= 0 && list.length >= 4) {
-                    const f0 = studio.images[list[0].idx];
-                    if (f0?.complete) {
-                        let w0 = 0;
-                        if (cfg.seam_blend_frames === 1 && cur.seqPos === list.length - 1) w0 = 0.35;
-                        else if (cfg.seam_blend_frames === 2 && cur.seqPos === list.length - 2) w0 = 0.20;
-                        else if (cfg.seam_blend_frames === 2 && cur.seqPos === list.length - 1) w0 = 0.50;
-                        if (w0 > 0) {
+                if (cfg.seam_blend_frames > 0 && cur.seqPos >= 0 && list.length >= 6) {
+                    const k = Math.min(8, cfg.seam_blend_frames);
+                    if (k < Math.floor(list.length / 2) && cur.seqPos >= list.length - k) {
+                        const key = `${k}|${list.map((x) => x.idx).join(",")}`;
+                        if (studio.seamKey !== key) {
+                            studio.seamKey = key;
+                            studio.seamAlpha = computeSeamAlpha(list);
+                        }
+                        const aFinal = studio.seamAlpha || 0;
+                        const f0 = studio.images[list[0].idx];
+                        if (aFinal > 0.01 && f0?.complete) {
+                            const i = cur.seqPos - (list.length - k);
+                            const w0 = aFinal * ((i + 1) / k);
                             ctx.save();
                             ctx.globalAlpha = 1.0 - w0;
                             ctx.drawImage(img, cur.dx * studio.thumbScale, cur.dy * studio.thumbScale);

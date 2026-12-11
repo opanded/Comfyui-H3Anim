@@ -214,17 +214,32 @@ def _measure_box_and_torso(alpha_hw: torch.Tensor) -> tuple[int, int, int, int, 
 
 
 def _apply_seam_blend(aligned: torch.Tensor, seam_blend_frames: int) -> torch.Tensor:
+    """循环缝合：把尾部 k 帧渐变回首帧，使回绕帧差 ≈ 单帧自然步长（真循环闭合）。
+
+    自适应强度：alpha_final = 1 - motion / orig_err，其中 motion 是全片相邻帧
+    RGB 平均差的中位数（自然步长），orig_err 是首尾帧差。残差被压到 motion 量级
+    ——回绕处的跳变与任意相邻帧相当，因此播放器 loop 时看不出接缝；同时避免把
+    最后一帧完全变成首帧（那会造成 1 帧停顿）。
+    """
     n = int(aligned.shape[0])
-    k = max(0, min(2, int(seam_blend_frames)))
-    if k == 0 or n < 4:
+    k = max(0, min(8, int(seam_blend_frames)))
+    if k == 0 or n < 6 or k >= n // 2:
         return aligned
     out = aligned.clone()
     f0 = out[0]
-    if k == 1:
-        out[-1] = (0.65 * out[-1] + 0.35 * f0).clamp(0.0, 1.0)
-    else:
-        out[-2] = (0.80 * out[-2] + 0.20 * f0).clamp(0.0, 1.0)
-        out[-1] = (0.50 * out[-1] + 0.50 * f0).clamp(0.0, 1.0)
+    orig_err = float((out[-1][..., :3] - f0[..., :3]).abs().mean())
+    if orig_err < 1e-6:
+        return aligned
+    steps = (out[1:, ..., :3] - out[:-1, ..., :3]).abs().mean(dim=(1, 2, 3))
+    motion = float(steps.median())
+    if motion <= 1e-6 or orig_err <= motion * 1.5:
+        return aligned   # 已经够闭合（或几乎静止），无需处理
+    alpha_final = max(0.0, min(0.98, 1.0 - motion / orig_err))
+    tail_start = n - k
+    for i in range(k):
+        a = alpha_final * ((i + 1) / k)
+        idx = tail_start + i
+        out[idx] = ((1.0 - a) * out[idx] + a * f0).clamp(0.0, 1.0)
     return out
 
 

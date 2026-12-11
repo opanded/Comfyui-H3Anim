@@ -898,7 +898,7 @@ def _build_from_state(raw_rgba: torch.Tensor, state: dict, mirrored: bool = Fals
         fps=fps,
         frame_indices=indices,
         frame_offsets=offsets,
-        seam_blend_frames=max(0, min(2, int(state.get("seam_blend_frames", 0)))),
+        seam_blend_frames=max(0, min(8, int(state.get("seam_blend_frames", 0)))),
         build_sheet=build_sheet,
     )
     return aligned_rgba, sheet_rgba, atlas
@@ -1069,10 +1069,11 @@ def export_video_from_cache(node_id: str, state: dict, mirrored: bool = False) -
         raise RuntimeError("[H3Anim] ComfyUI node 'CreateVideo' was not found.")
     st = dict(state or {})
     rgba = _STUDIO_RGBA_CACHE[node_id]
-    if mirrored:
-        rgba = torch.flip(rgba, dims=[2])
+    # 与 sheet 导出同路：选帧序列 + 稳定化 + 循环缝合都要生效（原先直接拿原始缓存，
+    # 导出的 mp4 既没有选帧也没有循环闭合）
+    aligned, _, _ = _build_from_state(rgba, st, mirrored=mirrored, build_sheet=False)
     fps = max(1, min(60, int(st.get("fps", 12))))
-    (video,) = _call_core("CreateVideo", images=_video_frames(rgba), fps=fps)
+    (video,) = _call_core("CreateVideo", images=_video_frames(aligned), fps=fps)
 
     root = (st.get("export_root") or "H3Anim").strip().strip("/\\") or "H3Anim"
     prefix = f"{root}/loop_{_slugify(st.get('asset_name', 'character'), 'character')}_{_slugify(st.get('action_tag', 'anim'), 'anim')}"
@@ -1087,7 +1088,7 @@ def export_video_from_cache(node_id: str, state: dict, mirrored: bool = False) -
         "subfolder": subfolder,
         "type": "output",
         "fps": fps,
-        "frame_count": int(rgba.shape[0]),
+        "frame_count": int(aligned.shape[0]),
         "width": width,
         "height": height,
     }
