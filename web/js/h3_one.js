@@ -941,6 +941,7 @@ app.registerExtension({
             seed: Number(saved.seed ?? 123456),
             seed_locked: saved.seed_locked !== false,
             bg_removal_model: saved.bg_removal_model || "",
+            matte_at_gen: saved.matte_at_gen !== false,
             bg_mode: saved.bg_mode || "auto_border",
             custom_hex: saved.custom_hex || "#808080",
             key_tolerance: Number(saved.key_tolerance ?? 0.14),
@@ -953,6 +954,7 @@ app.registerExtension({
             fps: Number(saved.fps ?? 12),
             seam_blend_frames: ("seam_v2" in saved) ? Number(saved.seam_blend_frames ?? 4) : 4,
             seam_v2: true,   // 自适应循环缝合（v2）：旧值来自近乎无效的 v1，一次性迁移到 4f
+            auto_loop_window: saved.auto_loop_window !== false,   // 缝合开启时导出自动选窗
             stabilize_mode: saved.stabilize_mode || "foot_baseline_center",
             target_char_height: Number(saved.target_char_height ?? 0),
             cell_padding_px: Number(saved.cell_padding_px ?? 16),
@@ -1921,9 +1923,16 @@ app.registerExtension({
             chkProt.wrap
         );
         detRefine.appendChild(detRefBody);
+        const selMatteTiming = mkSelect([
+            ["gen", "生成时（模型抠像）"],
+            ["post", "延迟（生成时色键占位，导出/重抠时模型抠像）"],
+        ], cfg.matte_at_gen ? "gen" : "post", (v) => { cfg.matte_at_gen = v === "gen"; });
+        selMatteTiming.title = "延迟：生成只跑色键占位（~1-2s），BiRefNet/rmbg3 等模型抠像移到导出或重抠时就地执行；"
+            + "历史条目带「未抠像」徽章，且生成时不再写 matted.pt（每条省 ~224MB 盘）";
         const btnRematteNow = el("button", "h3a-btn primary", "✂️ Apply Matting to Cached Clip (~0.4s)");
         btnRematteNow.type = "button";
-        pMatte.append(mkField("AI Background Removal Model (BiRefNet)", selBgModel), bgGrid, detRefine, btnRematteNow);
+        pMatte.append(mkField("AI Background Removal Model (BiRefNet)", selBgModel),
+                      mkField("抠像时机", selMatteTiming), bgGrid, detRefine, btnRematteNow);
 
         // ================= TAB 3: STUDIO =================
         const pStudio = panels.studio;
@@ -2448,6 +2457,7 @@ app.registerExtension({
             inpKeep.value = cfg.sparse_keep_percent;
             inpExact.value = cfg.exact_frames_override;
             selBgModel.value = cfg.bg_removal_model;
+        selMatteTiming.value = cfg.matte_at_gen ? "gen" : "post";
             selBgMode.value = cfg.bg_mode;
             inpHex.value = cfg.custom_hex;
             sldTol.input.value = cfg.key_tolerance; sldTol.badge.textContent = cfg.key_tolerance;
@@ -2625,8 +2635,15 @@ app.registerExtension({
                         : "flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;";
                     const title = el("div", "", `${it.asset_name} / ${it.action_tag}`);
                     title.style.cssText = "font-weight:600;color:#f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
-                    const sub = el("div", "", `${it.frames}f (${it.width}×${it.height}) • seed ${it.seed} • ${it.created_at}`);
+                    const sub = el("div");
                     sub.style.cssText = "font-size:10px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+                    sub.append(document.createTextNode(`${it.frames}f (${it.width}×${it.height}) • seed ${it.seed} • ${it.created_at}`));
+                    if (it.matted === false) {
+                        const mb = el("span", "", " 未抠像");
+                        mb.style.cssText = "color:#f59e0b;font-weight:600;";
+                        mb.title = "抠像延迟：导出或重抠时就地跑模型抠像";
+                        sub.append(mb);
+                    }
                     const pLbl = el("div", "", it.prompt_preset || "Custom");
                     pLbl.style.cssText = "font-size:10px;color:#93c5fd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
                     info.append(title, sub, pLbl);
@@ -2900,6 +2917,22 @@ app.registerExtension({
             studio.cursor = 0; drawFrame();
             statusTxt.textContent = `已加载 ${n} 帧（${info.src_w}×${info.src_h}）。`;
             if (autoSwitchStudio) switchTab("studio");
+            // 循环缝合开启时自动选窗：让预览与导出一致（后端 _build_from_state 有同样兜底）。
+            // 高强度动作直接淡化全片会穿帮，先找首尾相位匹配的窗口再轻缝合。
+            if (cfg.seam_blend_frames > 0 && cfg.auto_loop_window !== false && n >= 8) {
+                const token = (studio.autoLoopToken = (studio.autoLoopToken || 0) + 1);
+                api.fetchApi("/h3anim/auto_loop", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ node_id: studio.nodeId, target_frames: 12, start_frame: 0, end_frame: -1 }),
+                }).then((r) => r.json()).then((d) => {
+                    if (token !== studio.autoLoopToken) return;   // 已被更新的加载取代
+                    if (d.ok && Array.isArray(d.indices) && d.indices.length >= 4) {
+                        cfg.sequence = d.indices.map((i) => ({ idx: i, dx: 0, dy: 0 }));
+                        studio.cursor = 0; refreshStrips(); drawFrame(); syncConfig();
+                        statusTxt.textContent = `已自动选取循环窗口 ${d.indices.length} 帧（首尾相位匹配）`;
+                    }
+                }).catch(() => {});
+            }
         };
 
         ONE_NODES.set(String(node.id), (info) => loadPreviewInfo(info, true));

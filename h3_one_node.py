@@ -26,6 +26,19 @@ _BATCH_CACHE: dict[str, list[dict]] = {}
 # node_id -> history_id：历史已按缩略图载入浏览，全尺寸张量尚未读盘（首次导出/重抠时再读）
 _PENDING_HISTORY: dict[str, str] = {}
 
+_CACHE_CAP = 12  # 全帧缓存每类上限（批量 10 + 余量），长会话/多节点防止 RAM 无限增长
+
+
+def _cache_put(store: dict, key: str, value):
+    store[key] = value
+    while len(store) > _CACHE_CAP:
+        for k in list(store.keys()):
+            if k != key:
+                del store[k]
+                break
+        else:
+            break
+
 # Persistent Model Cache
 _MODEL_CACHE: dict[str, tuple] = {}
 
@@ -232,7 +245,7 @@ def _write_history_index(items: list[dict]):
         json.dump(items, f, indent=2)
 
 
-def _save_to_history(raw_images: torch.Tensor, matted_rgba: torch.Tensor, meta: dict, thumb_files: list[dict], src_w: int, src_h: int, scale: float) -> dict:
+def _save_to_history(raw_images: torch.Tensor, matted_rgba: torch.Tensor | None, meta: dict, thumb_files: list[dict], src_w: int, src_h: int, scale: float) -> dict:
     hdir = _history_dir()
     items = _read_history_index()
     hid = f"{int(time.time())}_{uuid.uuid4().hex[:6]}"
@@ -243,8 +256,9 @@ def _save_to_history(raw_images: torch.Tensor, matted_rgba: torch.Tensor, meta: 
     raw_u8 = (raw_images.detach().cpu().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
     torch.save(raw_u8, os.path.join(item_folder, "raw.pt"))
 
-    matted_u8 = (matted_rgba.detach().cpu().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
-    torch.save(matted_u8, os.path.join(item_folder, "matted.pt"))
+    if matted_rgba is not None:
+        matted_u8 = (matted_rgba.detach().cpu().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
+        torch.save(matted_u8, os.path.join(item_folder, "matted.pt"))
 
     # Save summary thumbnail
     mid = int(raw_images.shape[0]) // 2
@@ -281,6 +295,7 @@ def _save_to_history(raw_images: torch.Tensor, matted_rgba: torch.Tensor, meta: 
         "thumb_scale": scale,
         "thumb_file": thumb_name,
         "preview_frames": stored_previews,
+        "matted": matted_rgba is not None,
         "starred": False,
     }
     items.insert(0, entry)
@@ -437,14 +452,23 @@ def _ensure_full_for_node(node_id: str) -> None:
     loaded = []
     if need_mat:
         p = os.path.join(folder, "matted.pt")
-        if not os.path.isfile(p):
-            raise ValueError("Cached history files no longer exist on disk.")
-        _STUDIO_RGBA_CACHE[node_id] = _load_pt(p).float() / 255.0
-        loaded.append("matted")
+        if os.path.isfile(p):
+            _cache_put(_STUDIO_RGBA_CACHE, node_id, _load_pt(p).float() / 255.0)
+            loaded.append("matted")
+        else:
+            # 延迟抠像条目：盘上无 matted.pt → 占位 = raw + alpha=1，导出/重抠时就地补模型抠像
+            pr = os.path.join(folder, "raw.pt")
+            if not os.path.isfile(pr):
+                raise ValueError("Cached history files no longer exist on disk.")
+            raw_t = _load_pt(pr).float() / 255.0
+            _cache_put(_LAST_RAW_FOR_NODE, node_id, raw_t)
+            _cache_put(_STUDIO_RGBA_CACHE, node_id, _normalize_rgba(raw_t))
+            need_raw = False
+            loaded.append("raw+placeholder")
     if need_raw:
         p = os.path.join(folder, "raw.pt")
         if os.path.isfile(p):
-            _LAST_RAW_FOR_NODE[node_id] = _load_pt(p).float() / 255.0
+            _cache_put(_LAST_RAW_FOR_NODE, node_id, _load_pt(p).float() / 255.0)
             loaded.append("raw")
     _PENDING_HISTORY.pop(node_id, None)
     print(f"[H3Anim] lazy-loaded full frames ({', '.join(loaded) or 'none'}) "
@@ -472,6 +496,7 @@ def load_history_into_node(node_id: str, history_id: str, cfg: dict) -> dict:
     return {
         "node_id": node_id,
         "total_frames": int(entry.get("frames", 0)),
+        "matted": bool(entry.get("matted", True)),
         "preview_frames": entry.get("preview_frames", []),
         "src_w": int(entry.get("width", 0)),
         "src_h": int(entry.get("height", 0)),
@@ -727,7 +752,9 @@ def _video_frames(rgba: torch.Tensor) -> torch.Tensor:
     return (rgba[..., :3] * a + bg_prev * (1.0 - a)).clamp(0.0, 1.0)
 
 
-def _run_matting_and_thumbs(nid: str, raw_images: torch.Tensor, cfg: dict, external_mask=None):
+def _run_matting_and_thumbs(nid: str, raw_images: torch.Tensor, cfg: dict, external_mask=None,
+                            do_matte: bool = True):
+    """do_matte=False = 延迟抠像的生成时占位：只跑色键 keyer（~1-2s），不加载抠像模型。"""
     bg_removal_model = cfg.get("bg_removal_model", "none (use bg_mode keyer)")
     bg_mode = cfg.get("bg_mode", "auto_border")
     custom_hex = cfg.get("custom_hex", "#808080")
@@ -738,21 +765,59 @@ def _run_matting_and_thumbs(nid: str, raw_images: torch.Tensor, cfg: dict, exter
     alpha_erode_px = int(cfg.get("alpha_erode_px", 0))
 
     sel_mask = external_mask
-    if sel_mask is None and bg_removal_model and not bg_removal_model.startswith("none"):
-        if bg_removal_model == _RMBG3_LABEL:
-            sel_mask = _rmbg3_masks(raw_images[..., :3])
-        elif "LoadBackgroundRemovalModel" in nodes.NODE_CLASS_MAPPINGS and "RemoveBackground" in nodes.NODE_CLASS_MAPPINGS:
-            bg_model = _get_cached_bg_model(bg_removal_model)
-            chunks = []
-            for i0 in range(0, raw_images.shape[0], 4):
-                batch = raw_images[i0 : i0 + 4, ..., :3]
-                (m_out,) = _call_core("RemoveBackground", bg_removal_model=bg_model, image=batch)
-                if m_out.dim() == 4 and m_out.shape[1] == 1:
-                    m_out = m_out.squeeze(1)
-                elif m_out.dim() == 2:
-                    m_out = m_out.unsqueeze(0)
-                chunks.append(m_out.cpu())
-            sel_mask = torch.cat(chunks, dim=0)
+    if sel_mask is None and do_matte and bg_removal_model and not bg_removal_model.startswith("none"):
+        try:
+            # 全局显存保护：抠像前检查空闲显存，不足先卸载缓存模型，再按余量收缩 batch；
+            # 极度不足直接放弃模型抠像；任何 CUDA/运行时错误都降级为色键占位，绝不把服务打挂。
+            free_gb = 999.0
+            if torch.cuda.is_available():
+                free_gb = torch.cuda.mem_get_info()[0] / 1e9
+                if free_gb < 4.0:
+                    print(f"[H3Anim] matte: low VRAM ({free_gb:.1f}GB free) - releasing cached models first")
+                    _release_all_models()
+                    torch.cuda.empty_cache()
+                    free_gb = torch.cuda.mem_get_info()[0] / 1e9
+                if free_gb < 1.5:
+                    raise RuntimeError(f"only {free_gb:.1f}GB VRAM free - skipping model matte")
+            if bg_removal_model == _RMBG3_LABEL:
+                sel_mask = _rmbg3_masks(raw_images[..., :3])
+            elif "LoadBackgroundRemovalModel" in nodes.NODE_CLASS_MAPPINGS and "RemoveBackground" in nodes.NODE_CLASS_MAPPINGS:
+                # 超时看门狗：CUDA 卡死调用无法从主线程中断，但服务必须活着返回。
+                # 正常 birefnet 22-30s，240s 仍无结果视为卡死 → 降级色键占位。
+                import threading as _th
+                box: dict = {}
+
+                def _infer():
+                    try:
+                        bg_model = _get_cached_bg_model(bg_removal_model)
+                        chunk = 4 if free_gb >= 8.0 else (2 if free_gb >= 4.0 else 1)
+                        out = []
+                        for i0 in range(0, raw_images.shape[0], chunk):
+                            batch = raw_images[i0 : i0 + chunk, ..., :3]
+                            (m_out,) = _call_core("RemoveBackground", bg_removal_model=bg_model, image=batch)
+                            if m_out.dim() == 4 and m_out.shape[1] == 1:
+                                m_out = m_out.squeeze(1)
+                            elif m_out.dim() == 2:
+                                m_out = m_out.unsqueeze(0)
+                            out.append(m_out.cpu())
+                        box["mask"] = torch.cat(out, dim=0)
+                    except Exception as e:  # noqa: BLE001
+                        box["err"] = e
+
+                worker = _th.Thread(target=_infer, daemon=True)
+                worker.start()
+                worker.join(240)
+                if worker.is_alive():
+                    raise RuntimeError("model matte timed out after 240s (CUDA stall?)")
+                if "err" in box:
+                    raise box["err"]
+                sel_mask = box["mask"]
+        except Exception as exc:
+            print(f"[H3Anim] matte: model matte failed ({type(exc).__name__}: {exc}); "
+                  f"falling back to keyer placeholder")
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            sel_mask = None
 
     matted_rgba, _ = compute_rgba_frames(
         images=raw_images,
@@ -766,7 +831,7 @@ def _run_matting_and_thumbs(nid: str, raw_images: torch.Tensor, cfg: dict, exter
         alpha_erode_px=alpha_erode_px,
     )
     matted_rgba = _normalize_rgba(matted_rgba.detach().cpu())
-    _STUDIO_RGBA_CACHE[nid] = matted_rgba
+    _cache_put(_STUDIO_RGBA_CACHE, nid, matted_rgba)
 
     total = int(matted_rgba.shape[0])
     temp_dir = folder_paths.get_temp_directory()
@@ -796,11 +861,24 @@ def _run_matting_and_thumbs(nid: str, raw_images: torch.Tensor, cfg: dict, exter
 
 
 def rematte_from_cache(node_id: str, cfg: dict) -> dict:
+    hid = _PENDING_HISTORY.get(node_id)
     _ensure_full_for_node(node_id)
     if node_id not in _LAST_RAW_FOR_NODE:
         raise ValueError("No cached video for this node yet. Generate once first.")
     raw_images = _LAST_RAW_FOR_NODE[node_id]
     matted_rgba, preview_files, src_w, src_h, scale = _run_matting_and_thumbs(node_id, raw_images, cfg or {})
+    # 延迟抠像条目：把 matted.pt 写回盘并翻转索引标志，后续导出不再重抠
+    if hid:
+        mp = os.path.join(_history_dir(), hid, "matted.pt")
+        if not os.path.isfile(mp):
+            matted_u8 = (matted_rgba.detach().cpu().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
+            torch.save(matted_u8, mp)
+            items = _read_history_index()
+            for e in items:
+                if e.get("id") == hid:
+                    e["matted"] = True
+            _write_history_index(items)
+            print(f"[H3Anim] rematte: matted.pt written back for {hid}")
     return {
         "node_id": node_id,
         "total_frames": int(matted_rgba.shape[0]),
@@ -812,16 +890,9 @@ def rematte_from_cache(node_id: str, cfg: dict) -> dict:
     }
 
 
-def compute_best_loop_indices(
-    node_id: str,
-    target_frames: int = 12,
-    start_frame: int = 0,
-    end_frame: int = -1,
-) -> list[int]:
-    _ensure_full_for_node(node_id)
-    if node_id not in _STUDIO_RGBA_CACHE:
-        raise ValueError("Run the node once first so frames are cached.")
-    frames = _STUDIO_RGBA_CACHE[node_id]
+def _best_window_indices(frames: torch.Tensor, target_frames: int = 12,
+                         start_frame: int = 0, end_frame: int = -1) -> list[int]:
+    """在 [start,end] 内找首尾相位最接近的一段（姿态差 + 速度差打分）。"""
     total = frames.shape[0]
     s = max(0, min(total - 1, int(start_frame)))
     e = total - 1 if end_frame < 0 or end_frame >= total else max(s + 1, int(end_frame))
@@ -867,6 +938,18 @@ def compute_best_loop_indices(
     return [s + idx for idx in range(best_i, best_j, stride)]
 
 
+def compute_best_loop_indices(
+    node_id: str,
+    target_frames: int = 12,
+    start_frame: int = 0,
+    end_frame: int = -1,
+) -> list[int]:
+    _ensure_full_for_node(node_id)
+    if node_id not in _STUDIO_RGBA_CACHE:
+        raise ValueError("Run the node once first so frames are cached.")
+    return _best_window_indices(_STUDIO_RGBA_CACHE[node_id], target_frames, start_frame, end_frame)
+
+
 def _build_from_state(raw_rgba: torch.Tensor, state: dict, mirrored: bool = False, build_sheet: bool = True):
     total = int(raw_rgba.shape[0])
     seq = state.get("sequence") or []
@@ -879,7 +962,15 @@ def _build_from_state(raw_rgba: torch.Tensor, state: dict, mirrored: bool = Fals
         if 0 <= idx < total:
             valid_seq.append((idx, -dx if mirrored else dx, dy))
     if not valid_seq:
-        valid_seq = [(i, 0, 0) for i in range(total)]
+        if int(state.get("seam_blend_frames", 0)) > 0 and state.get("auto_loop_window", True) and total >= 8:
+            # 导出自动选窗：先找首尾相位匹配的一段，再做轻量缝合。
+            # 高强度动作（双人场景）直接对全片做交叉淡化会产生半透明重影——
+            # 选窗后首尾本就接近，需要的 morph 强度自然很小。
+            win = _best_window_indices(raw_rgba, int(state.get("auto_loop_frames", 12)), 0, -1)
+            if len(win) >= 4:
+                valid_seq = [(i, 0, 0) for i in win]
+        if not valid_seq:
+            valid_seq = [(i, 0, 0) for i in range(total)]
 
     indices = [x[0] for x in valid_seq]
     offsets = [(x[1], x[2]) for x in valid_seq]
@@ -943,6 +1034,7 @@ def _update_combined_manifest(
 
 def export_from_cache(node_id: str, state: dict, mirrored: bool = False, item_key: str | None = None,
                       action_tag: str | None = None) -> dict:
+    hid_pending = _PENDING_HISTORY.get(node_id)
     _ensure_full_for_node(node_id)
     cache_key = item_key or node_id
     if cache_key not in _STUDIO_RGBA_CACHE:
@@ -950,6 +1042,20 @@ def export_from_cache(node_id: str, state: dict, mirrored: bool = False, item_ke
     st = dict(state or {})
     if action_tag:
         st["action_tag"] = action_tag
+    # 延迟抠像：条目盘上无 matted.pt → 导出配置里的抠像模型就地生效（单条导出）
+    if hid_pending and cache_key == node_id and _LAST_RAW_FOR_NODE.get(node_id) is not None:
+        mp = os.path.join(_history_dir(), hid_pending, "matted.pt")
+        if not os.path.isfile(mp):
+            t0 = time.perf_counter()
+            _run_matting_and_thumbs(node_id, _LAST_RAW_FOR_NODE[node_id], st, do_matte=True)
+            matted_u8 = (_STUDIO_RGBA_CACHE[cache_key].detach().cpu().clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
+            torch.save(matted_u8, mp)
+            items = _read_history_index()
+            for e in items:
+                if e.get("id") == hid_pending:
+                    e["matted"] = True
+            _write_history_index(items)
+            print(f"[H3Anim] export: deferred matte applied in {time.perf_counter() - t0:.1f}s (matted.pt written back)")
     raw_rgba = _STUDIO_RGBA_CACHE[cache_key]
     aligned_rgba, sheet_rgba, atlas = _build_from_state(raw_rgba, st, mirrored=mirrored)
 
@@ -1422,9 +1528,10 @@ def _write_sheet_image(sheet_rgba: torch.Tensor, cfg: dict) -> dict:
 
 def _finish_one(nid, raw_images, cfg, pack_cfg, keep_aligned, prompt_preset, final_prompt, seed,
                 is_new_generation, external_mask, gen_parts, t_all):
+    matte_at_gen = bool(cfg.get("matte_at_gen", True))
     t0 = time.perf_counter()
     matted_rgba, preview_files, src_w, src_h, scale = _run_matting_and_thumbs(
-        nid, raw_images, cfg, external_mask=external_mask
+        nid, raw_images, cfg, external_mask=external_mask, do_matte=matte_at_gen
     )
     t_matte = time.perf_counter() - t0
 
@@ -1433,7 +1540,7 @@ def _finish_one(nid, raw_images, cfg, pack_cfg, keep_aligned, prompt_preset, fin
         t0 = time.perf_counter()
         _save_to_history(
             raw_images=raw_images,
-            matted_rgba=matted_rgba,
+            matted_rgba=matted_rgba if matte_at_gen else None,
             meta={
                 "asset_name": _slugify(cfg.get("asset_name", "character"), "character"),
                 "action_tag": _slugify(cfg.get("action_tag", "anim"), "anim"),
@@ -1447,9 +1554,9 @@ def _finish_one(nid, raw_images, cfg, pack_cfg, keep_aligned, prompt_preset, fin
             scale=scale,
         )
         t_save = time.perf_counter() - t0
-        parts = gen_parts + [f"matte {t_matte:.1f}s", f"save {t_save:.1f}s"]
+        parts = gen_parts + [f"matte {t_matte:.1f}s{'(placeholder)' if not matte_at_gen else ''}", f"save {t_save:.1f}s"]
     else:
-        parts = gen_parts + [f"matte {t_matte:.1f}s"]
+        parts = gen_parts + [f"matte {t_matte:.1f}s{'(placeholder)' if not matte_at_gen else ''}"]
     # Build and write this run's sprite sheet here so both overlap the next item's sampling.
     t0 = time.perf_counter()
     aligned_rgba, sheet_rgba, atlas = _build_from_state(matted_rgba, pack_cfg)
@@ -1705,8 +1812,8 @@ class H3AnimOneNode:
         raw_images = torch.cat([r["raw_images"] for r in runs], dim=0)
         preview_files = [f for r in runs for f in r["preview_files"]]
         _PENDING_HISTORY.pop(nid, None)   # 新生成覆盖了历史懒加载锚点
-        _LAST_RAW_FOR_NODE[nid] = raw_images
-        _STUDIO_RGBA_CACHE[nid] = matted_rgba
+        _cache_put(_LAST_RAW_FOR_NODE, nid, raw_images)
+        _cache_put(_STUDIO_RGBA_CACHE, nid, matted_rgba)
 
         _BATCH_CACHE[nid] = [
             {
