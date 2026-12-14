@@ -18,15 +18,18 @@ from .h3_one_node import (
     toggle_history_star,
 )
 from .h3_image_studio import H3AnimImageStudio, get_image_options
+from .h3_tela_node import H3AnimTelaRender
 
 NODE_CLASS_MAPPINGS = {
     "H3AnimOneNode": H3AnimOneNode,
     "H3AnimImageStudio": H3AnimImageStudio,
+    "H3AnimTelaRender": H3AnimTelaRender,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "H3AnimOneNode": "H3Anim One-Node Studio",
     "H3AnimImageStudio": "H3Anim Image Studio (pDMD 2-step)",
+    "H3AnimTelaRender": "H3Anim Tela Render (native)",
 }
 
 WEB_DIRECTORY = "./web/js"
