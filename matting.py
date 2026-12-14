@@ -235,6 +235,11 @@ def _apply_seam_blend(aligned: torch.Tensor, seam_blend_frames: int) -> torch.Te
     if motion <= 1e-6 or orig_err <= motion * 1.5:
         return aligned   # 已经够闭合（或几乎静止），无需处理
     alpha_final = max(0.0, min(0.98, 1.0 - motion / orig_err))
+    if motion > 6.0:
+        # 幻影幅度 ≈ motion：缝合后尾部帧会残留约 motion 量级的"另一姿势"半透明叠影。
+        # 单人小幅动作（motion≤6）叠影不可见；双人剧烈动作（motion>6）会明显穿帮，
+        # 这种情况靠导出自动选窗解决，这里宁可保留原始接缝也不叠影。
+        return aligned
     tail_start = n - k
     for i in range(k):
         a = alpha_final * ((i + 1) / k)
