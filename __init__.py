@@ -10,6 +10,7 @@ from .h3_one_node import (
     delete_history_item,
     export_batch,
     export_from_cache,
+    export_history_sequence,
     export_video_from_cache,
     get_all_options,
     list_history,
@@ -163,6 +164,17 @@ async def h3anim_studio_export(request):
             result = export_batch(node_id, state, indices=indices, mirrored=mirrored)
             return web.json_response({"ok": True, **result})
         result = export_from_cache(node_id=node_id, state=state, mirrored=mirrored)
+        return web.json_response({"ok": True, **result})
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.post("/h3anim/export_sequence")
+async def h3anim_export_sequence(request):
+    """历史动画 → 全尺寸 RGBA PNG 序列（H3 Character Studio「从 H3Anim 导入」用）。"""
+    try:
+        data = await request.json()
+        result = export_history_sequence(str(data.get("history_id") or ""))
         return web.json_response({"ok": True, **result})
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=400)

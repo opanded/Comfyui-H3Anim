@@ -219,6 +219,49 @@ def _mirror_action_name(action: str) -> str:
 
 # --- DISK-BASED PERSISTENT HISTORY ---
 
+def export_history_sequence(history_id: str, out_root: str = "") -> dict:
+    """把一条历史动画导出为全尺寸 RGBA PNG 序列（供 H3 Character Studio 等外部管线导入）。
+
+    优先用已抠像的 matted.pt；延迟抠像条目则就地跑键控补出 alpha。
+    返回 {paths, frames, width, height, fps, label, preset}。
+    """
+    hdir = _history_dir()
+    entry = next((e for e in _read_history_index() if e.get("id") == history_id), None)
+    if not entry:
+        raise ValueError(f"History entry not found: {history_id}")
+    folder = os.path.join(hdir, history_id)
+    matted_p = os.path.join(folder, "matted.pt")
+    raw_p = os.path.join(folder, "raw.pt")
+    if os.path.isfile(matted_p):
+        rgba = _load_pt(matted_p).float() / 255.0
+    elif os.path.isfile(raw_p):
+        raw = _load_pt(raw_p).float() / 255.0
+        rgba, _ = compute_rgba_frames(
+            images=raw, external_mask=None, bg_mode="auto_border",
+            custom_hex="#ffffff", key_tolerance=0.16, edge_softness=0.08,
+            spill_suppression=0.5, protect_interior=True, alpha_erode_px=0)
+        rgba = rgba.detach().cpu().clamp(0.0, 1.0)
+    else:
+        raise ValueError("No frame tensors on disk for this entry")
+    root = out_root or os.path.join(folder_paths.get_output_directory(), "H3Anim", "export", history_id)
+    os.makedirs(root, exist_ok=True)
+    paths = []
+    for i in range(int(rgba.shape[0])):
+        fp = os.path.join(root, f"{i:05d}.png")
+        tensor_to_pil_rgba(rgba[i]).save(fp, format="PNG")
+        paths.append(fp)
+    label = f"{entry.get('asset_name', '')}/{entry.get('action_tag', '')}".strip("/")
+    return {
+        "paths": paths,
+        "frames": len(paths),
+        "width": int(rgba.shape[2]),
+        "height": int(rgba.shape[1]),
+        "fps": 12,  # H3Anim 管线默认帧率（历史条目不存 fps）
+        "label": label,
+        "preset": entry.get("prompt_preset", ""),
+    }
+
+
 def _history_dir() -> str:
     # ComfyUI wipes temp/ on startup and shutdown, so history must live under
     # output/ (served by /view with type=output) to survive server restarts.
