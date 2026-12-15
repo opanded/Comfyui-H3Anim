@@ -111,7 +111,6 @@ class H3AnimDirectionSheet:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "ref_image": ("IMAGE",),
                 "style_hint": ("STRING", {
                     "default": "the same art style as the reference image",
                     "multiline": False}),
@@ -124,6 +123,10 @@ class H3AnimDirectionSheet:
                 "save_name": ("STRING", {"default": ""}),
             },
             "optional": {
+                "ref_image": ("IMAGE",),
+                "ref_path": ("STRING", {
+                    "default": "",
+                    "tooltip": "参考图绝对路径（ref_image 为空时使用，供外部程序编排）"}),
                 "prompt_extra": ("STRING", {"default": "", "multiline": True}),
             },
         }
@@ -134,8 +137,17 @@ class H3AnimDirectionSheet:
     CATEGORY = "H3Anim"
     OUTPUT_NODE = True
 
-    def render(self, ref_image, style_hint, sheet_width, sheet_height, seed,
-               project_root, save_name, prompt_extra=""):
+    def render(self, ref_image=None, style_hint="", sheet_width=1536, sheet_height=1920, seed=0,
+               project_root="", save_name="", prompt_extra="", ref_path=""):
+        # 参考图二选一：IMAGE 输入，或外部编排传入的绝对路径（Studio 按钮走这条）
+        if ref_image is None:
+            rp = (ref_path or "").strip()
+            if not rp or not Path(rp).is_file():
+                raise ValueError("ref_image or ref_path is required (one reference image)")
+            import numpy as np  # noqa: PLC0415
+            from PIL import Image  # noqa: PLC0415
+            with Image.open(rp) as im:
+                ref_image = torch.from_numpy(np.asarray(im.convert("RGB"))).float().div_(255.0).unsqueeze(0)
         t_all = time.perf_counter()
         prompt = SHEET_PROMPT.format(
             style=style_hint.strip() or "the same art style as the reference image",
